@@ -54,7 +54,11 @@ internal static class CecilModel
             {
                 // Preparation and grafting rebuild the main module only. Reject module-scoped
                 // types before writing an artifact that would silently omit part of an assembly.
-                var moduleTypes = assembly.MainModule.GetTypeReferences().Where(type => type.Scope is ModuleReference).Select(type => type.FullName).ToArray();
+                // ModuleDefinition derives from ModuleReference in Cecil. A TypeRef
+                // scoped to this main module is a valid self-reference, not a netmodule.
+                var moduleTypes = assembly.MainModule.GetTypeReferences()
+                    .Where(type => type.Scope is ModuleReference and not ModuleDefinition)
+                    .Select(type => type.FullName).ToArray();
                 if (assembly.Modules.Count != 1 || moduleTypes.Length != 0)
                     throw new NotSupportedException("Multi-module assemblies and module-scoped type references are not supported: " + path + ". " + string.Join(", ", moduleTypes));
                 return assembly;

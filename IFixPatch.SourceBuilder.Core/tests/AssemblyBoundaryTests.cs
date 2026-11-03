@@ -10,6 +10,26 @@ namespace IFixPatch.SourceBuilder.Core.Tests;
 
 public sealed class AssemblyBoundaryTests
 {
+    [Fact]
+    public void PreparationAcceptsTypeReferencesScopedToTheMainModule()
+    {
+        using var fixture = new SyntheticTargetFixture();
+        fixture.Change(module =>
+        {
+            var owner = SyntheticTargetFixture.Class(module, "Example", "SelfReference");
+            owner.Fields.Add(new FieldDefinition("Value", FieldAttributes.Public,
+                new TypeReference("Example", "Calculator", module, module)));
+        });
+        using (var input = AssemblyDefinition.ReadAssembly(fixture.TargetPath))
+            Assert.Contains(input.MainModule.GetTypeReferences(), type => type.Scope is ModuleDefinition);
+
+        var prepared = fixture.Prepare();
+        var manifest = CompilerPipelineTests.WriteSource(fixture,
+            "namespace Patch {public static class Replacement {public static int Compute()=>42;}}");
+        var (_, output) = CompilerPipelineTests.CompileAndGraft(fixture, prepared, manifest);
+        Assert.True(File.Exists(output));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
