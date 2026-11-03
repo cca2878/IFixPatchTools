@@ -52,6 +52,7 @@ public sealed partial class BodyGrafter
 
         var targetModule = targetAssembly.MainModule;
         var implementationModule = implementationAssembly.MainModule;
+        FrameworkTypeRelocations.ForTarget(implementationModule, targetModule);
         var mapper = new ReferenceMapper(targetModule, implementationModule, _locator);
 
         // 先解析出全部入口对，再发现 helper：MapMethod 重绑时需要 helper 映射已经建好。

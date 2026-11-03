@@ -56,6 +56,7 @@ public sealed class AssemblyPreparer
         using (var compileReference = CecilModel.ReadAssembly(profile.AssemblyPath, profile.ReferenceDirectories))
         {
             WidenForCompilation(compileReference, report);
+            FrameworkTypeRelocations.ForCompilation(compileReference.MainModule);
             compileReference.Write(compileRefPath);
         }
 

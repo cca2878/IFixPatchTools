@@ -68,6 +68,52 @@ public sealed class CompilerPipelineTests
         Assert.False(File.Exists(Path.Combine(fixture.DirectoryPath, "broken.dll")));
     }
 
+    [Theory]
+    [InlineData("Stack")]
+    [InlineData("Queue")]
+    public void CompilesUnityCoreCollectionsAndRestoresTheirTargetOwner(string collection)
+    {
+        using var fixture = new SyntheticTargetFixture();
+        fixture.Change(module =>
+        {
+            var type = new GenericInstanceType(new TypeReference("System.Collections.Generic", collection + "`1", module, module.TypeSystem.CoreLibrary));
+            type.GenericArguments.Add(module.TypeSystem.Int32);
+            module.GetType("Example.Calculator").Fields.Add(new FieldDefinition("Values", FieldAttributes.Public | FieldAttributes.Static, type));
+        });
+        var prepared = fixture.Prepare();
+        var manifest = WriteSource(fixture,
+            "namespace Patch {public static class Replacement {public static int Compute()=>Example.Calculator.Values.Count;}}");
+        var (_, output) = CompileAndGraft(fixture, prepared, manifest);
+        using var compilerView = AssemblyDefinition.ReadAssembly(prepared.CompileReferenceAssemblyPath);
+        Assert.Equal("System", compilerView.MainModule.GetType("Example.Calculator").Fields.Single(field => field.Name == "Values").FieldType.Scope.Name);
+        using var compiled = AssemblyDefinition.ReadAssembly(Path.Combine(fixture.DirectoryPath, "SyntheticImplementation.dll"));
+        Assert.Equal("System", compiled.MainModule.GetTypeReferences().Single(type => type.Name == collection + "`1").Scope.Name);
+        using var grafted = AssemblyDefinition.ReadAssembly(output);
+        var calculator = grafted.MainModule.GetType("Example.Calculator");
+        Assert.Equal("mscorlib", calculator.Fields.Single(field => field.Name == "Values").FieldType.Scope.Name);
+        var call = calculator.Methods.Single(method => method.Name == "Compute").Body.Instructions
+            .Select(instruction => instruction.Operand).OfType<MethodReference>().Single(method => method.Name == "get_Count");
+        Assert.Equal("mscorlib", call.DeclaringType.Scope.Name);
+    }
+
+    [Fact]
+    public void DoesNotRelocateUnsignedLookalikeCoreCollections()
+    {
+        using var fixture = new SyntheticTargetFixture();
+        fixture.Change(module =>
+        {
+            var fake = new AssemblyNameReference("mscorlib", new Version(4, 0, 0, 0));
+            module.AssemblyReferences.Add(fake);
+            var type = new GenericInstanceType(new TypeReference("System.Collections.Generic", "Stack`1", module, fake));
+            type.GenericArguments.Add(module.TypeSystem.Int32);
+            module.GetType("Example.Calculator").Fields.Add(new FieldDefinition("Values", FieldAttributes.Public, type));
+        });
+        using var view = AssemblyDefinition.ReadAssembly(fixture.Prepare().CompileReferenceAssemblyPath);
+        var scope = Assert.IsType<AssemblyNameReference>(view.MainModule.GetType("Example.Calculator").Fields.Single(field => field.Name == "Values").FieldType.Scope);
+        Assert.Equal("mscorlib", scope.Name);
+        Assert.Empty(scope.PublicKeyToken);
+    }
+
     [Fact]
     public void RejectsEmptyAndMissingSourceInputs()
     {
