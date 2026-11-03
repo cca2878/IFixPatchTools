@@ -458,6 +458,25 @@ public sealed class CommandTests : IClassFixture<BackendProcessFixture>
     }
 
     [Fact]
+    public async Task GenerateResolvesClosedGenericParametersWithNestedArrays()
+    {
+        using var fixture = new PreparedProfileFixture();
+        fixture.AddParameterBinding(closedGeneric: true);
+        BackendProcessFixture.Configure(fixture, "success");
+        var output = Path.Combine(fixture.DirectoryPath, "generic-parameter.bytes");
+        var result = await Invoke("generate", fixture.ProfilePath, fixture.ReportPath, "--injectfix", _backend.AssemblyPath, "-o", output);
+        Assert.Equal(0, result.ExitCode);
+        fixture.Patch.ExternTypes[1] = fixture.Patch.ExternTypes[1].Replace("System.Int32[]", "System.String[]");
+        fixture.Save();
+        BackendProcessFixture.Configure(fixture, "success");
+        var rejected = Path.Combine(fixture.DirectoryPath, "wrong-generic-parameter.bytes");
+        result = await Invoke("generate", fixture.ProfilePath, fixture.ReportPath, "--injectfix", _backend.AssemblyPath, "-o", rejected);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Unknown or ambiguous generated fix binding", result.Error);
+        Assert.False(File.Exists(rejected));
+    }
+
+    [Fact]
     public async Task GenerateAcceptsAnExactTypeGraphInventory()
     {
         using var fixture = new PreparedProfileFixture();

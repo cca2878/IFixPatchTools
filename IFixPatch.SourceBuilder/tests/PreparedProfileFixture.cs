@@ -112,12 +112,26 @@ internal sealed class PreparedProfileFixture : IDisposable
         Save();
     }
 
-    public void AddParameterBinding()
+    public void AddParameterBinding(bool closedGeneric = false)
     {
         using var target = AssemblyDefinition.ReadAssembly(Prepared.SourceAssemblyPath, new ReaderParameters { InMemory = true });
         var method = new MethodDefinition("Echo", MethodAttributes.Public | MethodAttributes.Static, target.MainModule.TypeSystem.Int32);
-        method.Parameters.Add(new ParameterDefinition(target.MainModule.TypeSystem.Int32));
-        method.Body.Instructions.Add(Instruction.Create(OpCodes.Ldarg_0));
+        TypeReference parameter = target.MainModule.TypeSystem.Int32;
+        var parameterAqn = "System.Int32, mscorlib";
+        if (closedGeneric)
+        {
+            var box = new TypeDefinition("Example", "Box`1", TypeAttributes.Public, target.MainModule.TypeSystem.Object);
+            box.GenericParameters.Add(new GenericParameter("T", box));
+            target.MainModule.Types.Add(box);
+            var inner = new GenericInstanceType(box);
+            inner.GenericArguments.Add(new ArrayType(target.MainModule.TypeSystem.Int32));
+            var outer = new GenericInstanceType(box);
+            outer.GenericArguments.Add(inner);
+            parameter = outer;
+            parameterAqn = "Example.Box`1[[Example.Box`1[[System.Int32[], mscorlib]], Synthetic.Target]], Synthetic.Target";
+        }
+        method.Parameters.Add(new ParameterDefinition(parameter));
+        method.Body.Instructions.Add(closedGeneric ? Instruction.Create(OpCodes.Ldc_I4, 42) : Instruction.Create(OpCodes.Ldarg_0));
         method.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
         target.MainModule.GetType("Example.Counter").Methods.Add(method);
         target.Write(Prepared.SourceAssemblyPath);
@@ -126,8 +140,8 @@ internal sealed class PreparedProfileFixture : IDisposable
         SourceBuilderJson.Save(ProfilePath, Prepared);
         Report.PreparedProfileSha256 = PathAndHash.Sha256(ProfilePath);
         Report.ImplementationAssemblySha256 = hash; Report.GraftedAssemblySha256 = hash;
-        Report.Bindings[0].Target = "System.Int32 Example.Counter::Echo(System.Int32)";
-        Patch.ExternTypes.Add("System.Int32, mscorlib");
+        Report.Bindings[0].Target = method.FullName;
+        Patch.ExternTypes.Add(parameterAqn);
         Patch.FixList[0].Method.Name = "Echo";
         Patch.FixList[0].Method.Params.Add(new() { TypeId = 1 });
         Save();

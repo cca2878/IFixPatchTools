@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Text.Json;
 using IFixPatch.Core;
 using IFixPatch.SourceBuilder.Core;
+using Mono.Cecil;
+using TypeName = System.Reflection.Metadata.TypeName;
 
 return await SourceBuilderProgram.RunAsync(args);
 
@@ -249,7 +251,7 @@ internal static class SourceBuilderProgram
                 throw new InvalidDataException("Fix declaring type belongs to another assembly: " + declaring);
             var matches = type.Methods.Where(method => method.Name == fix.Method.Name && method.Parameters.Count == fix.Method.Params.Count &&
                 method.Parameters.Zip(fix.Method.Params).All(pair => !pair.Second.IsGeneric &&
-                    pair.First.ParameterType.FullName.Replace('/', '+') == DummyDllSource.SplitAqn(patch.ExternTypes[pair.Second.TypeId]).TypeName.Replace('/', '+'))).ToArray();
+                    MatchesParameterType(pair.First.ParameterType, TypeName.Parse(patch.ExternTypes[pair.Second.TypeId])))).ToArray();
             if (matches.Length != 1) throw new InvalidDataException("Unknown or ambiguous generated fix binding: " + fix.Method.Name);
             actual.Add(matches[0].FullName);
         }
@@ -257,6 +259,35 @@ internal static class SourceBuilderProgram
             throw new InvalidDataException("Generated fix list differs from the build bindings.");
         if (report.HasTypeGraph && !patch.NewClasses.Select(name => name.Split(',')[0]).Order(StringComparer.Ordinal).SequenceEqual(report.NewTypes.Order(StringComparer.Ordinal)))
             throw new InvalidDataException("Generated class inventory differs from the build type graph.");
+    }
+
+    private static bool MatchesParameterType(TypeReference actual, TypeName expected)
+    {
+        if (expected.IsArray)
+            return actual is ArrayType array && array.IsVector == expected.IsSZArray
+                && array.Rank == expected.GetArrayRank()
+                && MatchesParameterType(array.ElementType, expected.GetElementType());
+        if (expected.IsByRef)
+            return actual is ByReferenceType reference && MatchesParameterType(reference.ElementType, expected.GetElementType());
+        if (expected.IsPointer)
+            return actual is PointerType pointer && MatchesParameterType(pointer.ElementType, expected.GetElementType());
+        if (expected.IsConstructedGenericType)
+        {
+            if (actual is not GenericInstanceType instance || !MatchesParameterType(instance.ElementType, expected.GetGenericTypeDefinition()))
+                return false;
+            var arguments = expected.GetGenericArguments();
+            return instance.GenericArguments.Count == arguments.Length
+                && instance.GenericArguments.Zip(arguments).All(pair => MatchesParameterType(pair.First, pair.Second));
+        }
+        if (actual is TypeSpecification || actual.FullName.Replace('/', '+') != expected.FullName)
+            return false;
+        var assemblyName = actual.Scope switch
+        {
+            AssemblyNameReference assembly => assembly.Name,
+            ModuleDefinition module => module.Assembly.Name.Name,
+            _ => null,
+        };
+        return expected.AssemblyName is null || expected.AssemblyName.Name == assemblyName;
     }
 
     private static async Task<string> RunInjectFixAsync(
