@@ -751,6 +751,21 @@ public sealed partial class BodyGrafter
 
         private static string TypeAssemblyIdentity(TypeReference type) => type.Scope switch
         {
+            // net471 compilation retargets the signed .NET 2 core contract to
+            // .NET 4. Unity metadata can retain both references in one module.
+            // Keep strict identity for all other assemblies and signing keys.
+            AssemblyNameReference assembly when assembly.Name == "mscorlib"
+                && (assembly.Version == new Version(2, 0, 0, 0) || assembly.Version == new Version(4, 0, 0, 0))
+                && string.IsNullOrEmpty(assembly.Culture)
+                && Convert.ToHexStringLower(assembly.PublicKeyToken ?? []) == "b77a5c561934e089"
+                => "mscorlib, Culture=neutral, PublicKeyToken=b77a5c561934e089",
+            // Unity's .NET 4 System.Core facade uses the platform key while
+            // the net471 compiler reference uses the desktop framework key.
+            AssemblyNameReference assembly when assembly.Name == "System.Core"
+                && assembly.Version == new Version(4, 0, 0, 0)
+                && string.IsNullOrEmpty(assembly.Culture)
+                && Convert.ToHexStringLower(assembly.PublicKeyToken ?? []) is "b77a5c561934e089" or "7cec85d7bea7798e"
+                => "System.Core, Version=4.0.0.0, Culture=neutral, FrameworkContract",
             AssemblyNameReference assembly => assembly.FullName,
             ModuleDefinition module => module.Assembly.Name.FullName,
             ModuleReference module => type.Module.Assembly.Name.FullName + "/" + module.Name,

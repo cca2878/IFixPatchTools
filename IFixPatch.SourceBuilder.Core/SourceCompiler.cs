@@ -77,6 +77,7 @@ public sealed class SourceCompiler
         }
         foreach (var path in Directory.EnumerateFiles(FindFrameworkReferenceDirectory(prepared.TargetFramework), "*.dll", SearchOption.AllDirectories).Where(IsManagedAssembly).Order(StringComparer.Ordinal))
             Add(path, true);
+        var frameworkNames = references.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         Add(prepared.CompileReferenceAssemblyPath, true);
         Add(prepared.IFixCoreAssemblyPath, true);
         var preferredNames = references.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -85,6 +86,10 @@ public sealed class SourceCompiler
             foreach (var path in Directory.EnumerateFiles(directory, "*.dll").Where(IsManagedAssembly).Order(StringComparer.Ordinal))
             {
                 var identity = AssemblyName.GetAssemblyName(path);
+                // Directory entries are fallback candidates. Unity metadata dumps can
+                // contain framework stubs with a different public key; compile against
+                // the selected framework contract rather than those shadow copies.
+                if (frameworkNames.Contains(identity.Name!)) continue;
                 if (references.TryGetValue(identity.Name!, out var existing) && !preferredNames.Contains(identity.Name!) &&
                     existing.Identity == identity.FullName && PathAndHash.Sha256(existing.Path) != PathAndHash.Sha256(path))
                     throw new InvalidDataException($"Conflicting reference contents for {identity.Name}: {existing.Path} and {path}.");

@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using Mono.Cecil;
+using FieldAttributes = Mono.Cecil.FieldAttributes;
 
 namespace IFixPatch.SourceBuilder.Core.Tests;
 
@@ -18,6 +19,42 @@ public sealed class CompilerPipelineTests
         using var compiled = AssemblyDefinition.ReadAssembly(output, new ReaderParameters { ReadSymbols = true });
         Assert.True(compiled.MainModule.HasSymbols);
         Assert.Contains(compiled.MainModule.GetType("Patch.Replacement").Methods, method => method.DebugInformation.HasSequencePoints);
+    }
+
+    [Fact]
+    public void GraftsAgainstLegacySignedCoreLibraryReferencesRetargetedByNet471()
+    {
+        using var fixture = new SyntheticTargetFixture();
+        fixture.Change(module =>
+        {
+            var core = Assert.IsType<AssemblyNameReference>(module.TypeSystem.CoreLibrary);
+            core.Version = new Version(2, 0, 0, 0);
+        });
+        var manifest = WriteSource(fixture,
+            "namespace Patch {public static class Replacement {public static int Compute()=>42;}}");
+        var (_, output) = CompileAndGraft(fixture, fixture.Prepare(), manifest);
+        Assert.True(File.Exists(output));
+    }
+
+    [Fact]
+    public void RebindsTargetFieldsUsingTheUnitySystemCoreFacade()
+    {
+        using var fixture = new SyntheticTargetFixture();
+        fixture.Change(module =>
+        {
+            var scope = new AssemblyNameReference("System.Core", new Version(4, 0, 0, 0))
+                { PublicKeyToken = Convert.FromHexString("7cec85d7bea7798e") };
+            module.AssemblyReferences.Add(scope);
+            var set = new GenericInstanceType(new TypeReference("System.Collections.Generic", "HashSet`1", module, scope));
+            set.GenericArguments.Add(module.TypeSystem.Int32);
+            module.GetType("Example.Calculator").Fields.Add(new FieldDefinition("Values", FieldAttributes.Public | FieldAttributes.Static, set));
+        });
+        var manifest = WriteSource(fixture,
+            "namespace Patch {public static class Replacement {public static int Compute()=>Example.Calculator.Values.Count;}}");
+        var (_, output) = CompileAndGraft(fixture, fixture.Prepare(), manifest);
+        using var grafted = AssemblyDefinition.ReadAssembly(output);
+        var field = grafted.MainModule.GetType("Example.Calculator").Fields.Single(item => item.Name == "Values");
+        Assert.Equal("7cec85d7bea7798e", Convert.ToHexStringLower(((AssemblyNameReference)field.FieldType.Scope).PublicKeyToken));
     }
 
     [Fact]
@@ -66,6 +103,26 @@ public sealed class CompilerPipelineTests
         prepared.ReferenceDirectories = [first, second];
         Assert.Contains("Conflicting", Assert.Throws<InvalidDataException>(() => new SourceCompiler().Compile(prepared,
             WriteSource(fixture, "public class Example {}"), Path.Combine(fixture.DirectoryPath, "out.dll"))).Message);
+    }
+
+    [Fact]
+    public void FrameworkContractsTakePrecedenceOverShadowMetadataWithDifferentIdentity()
+    {
+        using var fixture = new SyntheticTargetFixture();
+        var prepared = fixture.Prepare();
+        var directory = Path.Combine(fixture.DirectoryPath, "framework-shadows");
+        Directory.CreateDirectory(directory);
+        using (var shadow = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition("System.Core", new Version(1, 0)), "System.Core", ModuleKind.Dll))
+            shadow.Write(Path.Combine(directory, "System.Core.dll"));
+        prepared.ReferenceDirectories = [directory];
+        var manifest = WriteSource(fixture,
+            "namespace Patch {public static class Replacement {public static int Compute()=>System.Linq.Enumerable.Count(new int[42]);}}");
+        var output = Path.Combine(fixture.DirectoryPath, "implementation.dll");
+        new SourceCompiler().Compile(prepared, manifest, output);
+        using var compiled = AssemblyDefinition.ReadAssembly(output);
+        var reference = Assert.Single(compiled.MainModule.AssemblyReferences, item => item.Name == "System.Core");
+        Assert.Equal(new Version(4, 0, 0, 0), reference.Version);
+        Assert.Equal("b77a5c561934e089", Convert.ToHexStringLower(reference.PublicKeyToken));
     }
 
     [Fact]
