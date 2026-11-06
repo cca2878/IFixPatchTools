@@ -54,6 +54,11 @@ public sealed partial class BodyGrafter
                 throw new NotSupportedException($"New types must be non-generic reference classes: {definition.FullName}. Struct state machines and new interfaces are not supported.");
             if (!_aliases.ContainsKey(definition.FullName) && definition.BaseType is { FullName: not "System.Object" } baseType && !Owned(baseType))
                 throw new NotSupportedException("New classes cannot inherit native classes: " + definition.FullName);
+            // IFix stores new static fields in an object[] initially filled with null.
+            // Unlike CLR storage, an unread Int32 is NOT boxed zero. Materialize
+            // C# value defaults before traversing the cctor so it is generated too.
+            // Bound native types use NewFieldInfo's own default-value path instead.
+            if (!_aliases.ContainsKey(definition.FullName)) StaticFieldDefaults.Materialize(definition);
             Type(definition.BaseType);
             foreach (var item in definition.Interfaces) Type(item.InterfaceType);
             foreach (var field in definition.Fields) { _fields.Add(field); Type(field.FieldType); }
