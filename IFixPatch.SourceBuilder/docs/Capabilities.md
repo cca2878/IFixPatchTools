@@ -91,6 +91,6 @@ compile reference 放宽访问权限；同名 event 与后备字段冲突时仅�
 
 只有实际参与源码调用或显式类型绑定的类型进入移植；泛型定义和原生继承会提前拒绝。
 `build-report.json` 记录 `hasTypeGraph`、`newTypes`、`addedFields`、`addedProperties` 和成员清单。
-类型图可能使上游额外生成初始化方法，不能再用源码 helper 数推算最终内部方法数。
+类型图可能使上游额外生成初始化方法，不能用源码 helper 数推算最终内部方法数。
 `generate` 在验证 fix list 和新类型清单后输出 `*.generation.json`。
 `verify` 对类型图补丁要求该报告的补丁哈希、构建报告哈希和实际方法数相符。
