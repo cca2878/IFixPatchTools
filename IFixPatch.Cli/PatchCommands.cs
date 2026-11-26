@@ -29,6 +29,7 @@ internal static class PatchCommands
         group.AddCommand(BuildExport(setExit));
         group.AddCommand(BuildRepatch(setExit));
         group.AddCommand(BuildValidate(setExit));
+        group.AddCommand(BuildMerge(setExit));
         return group;
     }
 
@@ -151,7 +152,7 @@ internal static class PatchCommands
                     });
                 }
 
-                var serialized = JsonSerializer.Serialize(report, SourceBuilderJson.Options);
+                var serialized = JsonSerializer.Serialize(report, BuildJson.Options);
                 if (output is not null)
                 {
                     var outPath = Path.GetFullPath(output);
@@ -329,6 +330,60 @@ internal static class PatchCommands
                 Console.WriteLine("ok");
                 return 0;
             }, validationExitCode: 2)), irArg);
+        return cmd;
+    }
+
+    private static Command BuildMerge(Action<int> setExit)
+    {
+        var patchesArg = new Argument<FileInfo[]>("patches", "Two or more compatible *.patch.bytes files to merge in order")
+        {
+            Arity = ArgumentArity.OneOrMore,
+        };
+        var outputOpt = new Option<FileInfo>(["--output", "-o"], "Output merged patch binary path") { IsRequired = true };
+        var targetOpt = new Option<string?>("--target", "DummyDll directory, target/profile JSON, or prepared-profile.json");
+        var dumpOpt = new Option<FileInfo?>("--dump", "Fallback Il2CppDumper dump.cs file");
+        var opcodeOpt = new Option<FileInfo?>("--opcode-map", "Override Code enum opcode map file");
+        var conflictOpt = new Option<string>("--on-conflict", () => "fail", "Fix conflict policy: fail | prefer-later");
+
+        var cmd = new Command("merge", "Losslessly merge two or more compatible *.patch.bytes files")
+        {
+            patchesArg, outputOpt, targetOpt, dumpOpt, opcodeOpt, conflictOpt,
+        };
+        cmd.SetHandler((FileInfo[] patchFiles, FileInfo output, string? target, FileInfo? dump, FileInfo? opcodeMap, string onConflict) =>
+            setExit(CliProgram.Guard(() =>
+            {
+                if (patchFiles.Length < 2)
+                    throw new InvalidDataException("Provide at least two patch files to merge.");
+                var policy = onConflict.ToLowerInvariant() switch
+                {
+                    "fail" => PatchMergeConflictPolicy.Fail,
+                    "prefer-later" => PatchMergeConflictPolicy.PreferLater,
+                    _ => throw new InvalidDataException($"Unknown --on-conflict policy '{onConflict}'; expected 'fail' or 'prefer-later'."),
+                };
+
+                var types = CreateMetadataSource(target, dump, Console.Error);
+                using var metadataLifetime = types as IDisposable;
+                if ((target is not null || dump is not null) && types is null) return 2;
+                var map = ResolveOpcodeMap(opcodeMap, types, Console.Error, out var ok);
+                if (!ok) return 2;
+                if (map.IsEmpty)
+                    throw new InvalidDataException("patch merge requires an opcode map (pass --target, --dump, or --opcode-map).");
+
+                var loaded = new List<PatchFile>(patchFiles.Length);
+                foreach (var file in patchFiles)
+                {
+                    if (!file.Exists) throw new FileNotFoundException("Patch file does not exist.", file.FullName);
+                    loaded.Add(PatchReader.ReadFile(file.FullName, types));
+                }
+
+                var result = PatchMerger.Merge(loaded, map, new PatchMergeOptions { ConflictPolicy = policy });
+                PatchWriter.WriteValidatedFile(output.FullName, result.Merged, map);
+                Console.WriteLine(
+                    $"merged {result.InputPatches} patches -> {output.FullName} " +
+                    $"({result.Merged.FixList.Count} fixes, {result.Merged.Methods.Count} methods" +
+                    (result.OverriddenFixes.Count > 0 ? $", {result.OverriddenFixes.Count} overridden" : "") + ")");
+                return 0;
+            }, validationExitCode: 2)), patchesArg, outputOpt, targetOpt, dumpOpt, opcodeOpt, conflictOpt);
         return cmd;
     }
 

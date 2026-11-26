@@ -149,9 +149,9 @@ public sealed class AssemblyBoundaryTests
         var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json");
         var preparedPath = Path.Combine(fixture.DirectoryPath, "prepared.json");
         // Keep an explicit JSON null: the normal writer omits it and selects the model default.
-        File.WriteAllText(manifestPath, System.Text.Json.JsonSerializer.Serialize(manifest, new System.Text.Json.JsonSerializerOptions(SourceBuilderJson.Options)
+        File.WriteAllText(manifestPath, System.Text.Json.JsonSerializer.Serialize(manifest, new System.Text.Json.JsonSerializerOptions(BuildJson.Options)
         { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never }));
-        SourceBuilderJson.Save(preparedPath, fixture.Prepare());
+        BuildJson.Save(preparedPath, fixture.Prepare());
         var output = Path.Combine(fixture.DirectoryPath, "build");
         var sentinel = Path.Combine(fixture.DirectoryPath, "escaped.dll");
         File.WriteAllText(sentinel, "existing artifact");
@@ -170,8 +170,8 @@ public sealed class AssemblyBoundaryTests
         manifest.AssemblyName = name;
         var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json");
         var preparedPath = Path.Combine(fixture.DirectoryPath, "prepared.json");
-        SourceBuilderJson.Save(manifestPath, manifest);
-        SourceBuilderJson.Save(preparedPath, fixture.Prepare());
+        BuildJson.Save(manifestPath, manifest);
+        BuildJson.Save(preparedPath, fixture.Prepare());
         var output = Path.Combine(fixture.DirectoryPath, "build");
         var report = new BuildPipeline().Build(preparedPath, manifestPath, output);
         Assert.Equal(Path.Combine(output, name + ".dll"), report.ImplementationAssembly);

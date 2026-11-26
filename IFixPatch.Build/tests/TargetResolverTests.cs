@@ -40,7 +40,7 @@ public sealed class TargetResolverTests
         });
 
         var minimalProfile = Path.Combine(fixture.DirectoryPath, "target.json");
-        SourceBuilderJson.Save(minimalProfile, new SourceBuilderProfile
+        BuildJson.Save(minimalProfile, new TargetProfile
         {
             DummyDllDirectory = ".",
         });

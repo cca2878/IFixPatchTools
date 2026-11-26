@@ -8,9 +8,10 @@
 
 | 项目 | 类型 | 用途 |
 | --- | --- | --- |
-| `IFixPatch.Core` | 纯库 | 补丁二进制读写、元数据解析、`PatchVerifier`、`PatchHazardCheck`、`PatchMetadataAudit`、`PatchDiff`、`PatchDocument`（`.ir.json`）与 `PatchTextAssembly`（`.il`） |
+| `IFixPatch.Core` | 纯库 | 补丁二进制读写、元数据解析、`PatchVerifier`、`PatchHazardCheck`、`PatchMetadataAudit`、`PatchDiff`、`PatchMerger`、`PatchDocument`（`.ir.json`）与 `PatchTextAssembly`（`.il`） |
 | `IFixPatch.Decompile` | 纯库 | VM→CIL 转译与 C# 反编译（`ILTranspiler`、`PatchDecompiler`） |
-| `IFixPatch.Build` | 纯库 | 宿主 `DummyDll` 自动发现与缓存（`TargetResolver`）、准备与归一化、Roslyn 编译与嫁接、规模与栈审计、脚手架、适配驱动与增量打包（`PatchPacker`） |
+| `IFixPatch.Build` | 纯库 | 宿主 `DummyDll` 自动发现与缓存（`TargetResolver`）、跨版本 `TargetDiff`、泛型静态 Helper 自动单态化、编译嫁接与增量打包（`PatchPacker`） |
+| `IFixPatch.VmHarness` | 纯库 | 基于未修改上游 `VirtualMachine.cs` 的通用离线 VM 执行与只读探针库 |
 | `IFixPatch.Cli` | CLI (`ifixpatch`) | 统一命令行封装，分 `target` / `patch` / `source` 三组子命令 |
 | `tools/InjectFix.Cli` | 适配工程 | 版本匹配的 InjectFix 补丁生成适配器（需 `vendor/InjectFix` 或 `--injectfix-root`） |
 

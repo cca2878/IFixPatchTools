@@ -101,7 +101,7 @@ public sealed class PackAndInspectTests : IClassFixture<BackendProcessFixture>
         var sourcePath = Path.Combine(fixture.DirectoryPath, "Patch.cs");
         File.WriteAllText(sourcePath, "namespace Patch { public static class Replacement { public static int Compute() => 42; } }");
         var manifestPath = Path.Combine(fixture.DirectoryPath, "patch.json");
-        SourceBuilderJson.Save(manifestPath, new PatchManifest
+        BuildJson.Save(manifestPath, new PatchManifest
         {
             Name = "pack-test",
             AssemblyName = "PackImpl",
@@ -171,13 +171,13 @@ public sealed class PackAndInspectTests : IClassFixture<BackendProcessFixture>
         using var fixture = new PreparedProfileFixture();
         var leftPath = Path.Combine(fixture.DirectoryPath, "left-report.json");
         var rightPath = Path.Combine(fixture.DirectoryPath, "right-report.json");
-        SourceBuilderJson.Save(leftPath, new BuildReport
+        BuildJson.Save(leftPath, new BuildReport
         {
             Bindings = [new() { Target = "System.Int32 Example.Counter::Value()", NativeSlot = 10, ResultInstructionCount = 4 }],
             Helpers = [new() { Implementation = "System.Int32 Patch::OldHelper()" }],
             Size = new PatchSizeReport { EvaluationStackLimit = 10240, DeepestChainSlots = 12, DeepestChainPercent = 0.12 },
         });
-        SourceBuilderJson.Save(rightPath, new BuildReport
+        BuildJson.Save(rightPath, new BuildReport
         {
             Bindings =
             [

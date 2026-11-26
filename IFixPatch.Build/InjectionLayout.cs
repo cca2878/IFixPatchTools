@@ -27,7 +27,7 @@ public sealed class InjectionLayout
 
     public static InjectionLayout Load(PreparedProfile prepared)
     {
-        var result = SourceBuilderJson.Load<InjectionLayout>(prepared.InjectionLayoutPath);
+        var result = BuildJson.Load<InjectionLayout>(prepared.InjectionLayoutPath);
         if (result.Format != "injectfix-v1" || result.TargetAssemblyIdentity != prepared.TargetAssemblyIdentity)
             throw new InvalidDataException("Unsupported or mismatched injection layout; run prepare again.");
         return result;

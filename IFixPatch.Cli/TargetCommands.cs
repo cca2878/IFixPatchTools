@@ -12,6 +12,7 @@ internal static class TargetCommands
         group.AddCommand(BuildPrepare(setExit));
         group.AddCommand(BuildInspect(setExit));
         group.AddCommand(BuildAdapter(setExit));
+        group.AddCommand(BuildDiff(setExit));
         return group;
     }
 
@@ -97,7 +98,7 @@ internal static class TargetCommands
                 {
                     if (json)
                     {
-                        Console.WriteLine(JsonSerializer.Serialize(result.Summary, SourceBuilderJson.Options));
+                        Console.WriteLine(JsonSerializer.Serialize(result.Summary, BuildJson.Options));
                     }
                     else
                     {
@@ -120,7 +121,7 @@ internal static class TargetCommands
                     if (result.Fields is not null) payload["fields"] = result.Fields;
                     if (result.BridgeInterfaces is not null) payload["bridgeInterfaces"] = result.BridgeInterfaces;
                     if (result.DynamicWrappers is not null) payload["dynamicWrappers"] = result.DynamicWrappers;
-                    Console.WriteLine(JsonSerializer.Serialize(payload, SourceBuilderJson.Options));
+                    Console.WriteLine(JsonSerializer.Serialize(payload, BuildJson.Options));
                     return 0;
                 }
 
@@ -196,6 +197,83 @@ internal static class TargetCommands
                 Console.WriteLine($"adapter: {result.AssemblyPath}");
                 return 0;
             })), targetArg, outputOpt, projectOpt, rootOpt, cacheDirOpt, assemblyOpt);
+        return cmd;
+    }
+
+    private static Command BuildDiff(Action<int> setExit)
+    {
+        var leftArg = new Argument<string>("left-target", "Baseline DummyDll directory, target/profile JSON, or prepared-profile.json");
+        var rightArg = new Argument<string>("right-target", "Upgraded DummyDll directory, target/profile JSON, or prepared-profile.json");
+        var manifestOpt = new Option<string?>("--manifest", "Optional patch.json manifest to check binding/slot impact");
+        var jsonOpt = new Option<bool>("--json", "Emit JSON diff report");
+        var outputOpt = new Option<string?>(["-o", "--output"], "Output file path (default stdout)");
+        var cacheDirOpt = new Option<string?>("--cache-dir", "Cache directory for auto-prepared target metadata");
+        var assemblyOpt = new Option<string?>("--assembly", "Target injected assembly name when DummyDll contains multiple");
+
+        var cmd = new Command("diff", "Compare two target versions (methods, IDMAP slot drift, fields, bridges, wrappers, manifest impact)")
+        {
+            leftArg, rightArg, manifestOpt, jsonOpt, outputOpt, cacheDirOpt, assemblyOpt,
+        };
+        cmd.SetHandler((context) =>
+        {
+            var left = context.ParseResult.GetValueForArgument(leftArg);
+            var right = context.ParseResult.GetValueForArgument(rightArg);
+            var manifestPath = context.ParseResult.GetValueForOption(manifestOpt);
+            var json = context.ParseResult.GetValueForOption(jsonOpt);
+            var output = context.ParseResult.GetValueForOption(outputOpt);
+            var cacheDir = context.ParseResult.GetValueForOption(cacheDirOpt);
+            var assembly = context.ParseResult.GetValueForOption(assemblyOpt);
+
+            setExit(CliProgram.Guard(() =>
+            {
+                var opts = new TargetResolveOptions { CacheDirectory = cacheDir, AssemblyName = assembly };
+                var leftPrepared = TargetResolver.ResolvePrepared(left, opts).Prepared;
+                var rightPrepared = TargetResolver.ResolvePrepared(right, opts).Prepared;
+                var manifest = manifestPath is null ? null : BuildJson.Load<PatchManifest>(Path.GetFullPath(manifestPath));
+                var diff = TargetDiff.Compare(leftPrepared, rightPrepared, manifest);
+
+                string rendered;
+                if (json)
+                {
+                    rendered = JsonSerializer.Serialize(diff, BuildJson.Options) + Environment.NewLine;
+                }
+                else
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine("Target Version Diff");
+                    sb.AppendLine($"  identity : {diff.LeftTargetIdentity} -> {diff.RightTargetIdentity}");
+                    sb.AppendLine($"  methods  : {diff.LeftMethodCount} -> {diff.RightMethodCount} (+{diff.AddedMethods.Count} / -{diff.RemovedMethods.Count}, slot changes: {diff.SlotChanges.Count})");
+                    sb.AppendLine($"  fields   : +{diff.AddedFields.Count} / -{diff.RemovedFields.Count} / ~{diff.ChangedFields.Count}");
+                    sb.AppendLine($"  bridges  : +{diff.AddedBridges.Count} / -{diff.RemovedBridges.Count}");
+                    sb.AppendLine($"  wrappers : +{diff.AddedWrappers.Count} / -{diff.RemovedWrappers.Count}");
+                    foreach (var s in diff.SlotChanges.Take(20))
+                        sb.AppendLine($"  ~ slot: {s.Signature}: {s.LeftSlot?.ToString() ?? "unmapped"} -> {s.RightSlot?.ToString() ?? "unmapped"}");
+                    if (diff.SlotChanges.Count > 20)
+                        sb.AppendLine($"  ... (+{diff.SlotChanges.Count - 20} more slot changes)");
+                    foreach (var f in diff.ChangedFields.Take(20))
+                        sb.AppendLine($"  ~ field: {f.DeclaringType}::{f.Name}: {f.LeftVisibility} {f.LeftFieldType} -> {f.RightVisibility} {f.RightFieldType}");
+                    if (diff.ManifestImpacts is not null)
+                    {
+                        sb.AppendLine($"  manifest bindings ({diff.ManifestImpacts.Count}):");
+                        foreach (var impact in diff.ManifestImpacts)
+                            sb.AppendLine($"    [{impact.Status}] {impact.Target} ({impact.LeftSlot?.ToString() ?? "-"} -> {impact.RightSlot?.ToString() ?? "-"})");
+                    }
+                    rendered = sb.ToString();
+                }
+
+                if (output is not null)
+                {
+                    var outPath = Path.GetFullPath(output);
+                    Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+                    File.WriteAllText(outPath, rendered);
+                }
+                else
+                {
+                    Console.Write(rendered);
+                }
+                return diff.HasManifestBreakages ? 2 : 0;
+            }));
+        });
         return cmd;
     }
 }

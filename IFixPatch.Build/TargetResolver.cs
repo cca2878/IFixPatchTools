@@ -26,7 +26,7 @@ public static class TargetResolver
     /// Discovers IFix runtime and injected target assemblies directly from a DummyDll directory
     /// by scanning ECMA-335 type definitions (no dumper-specific filenames or tool fingerprints).
     /// </summary>
-    public static SourceBuilderProfile DiscoverFromDirectory(string dummyDllDirectory, TargetResolveOptions? options = null)
+    public static TargetProfile DiscoverFromDirectory(string dummyDllDirectory, TargetResolveOptions? options = null)
     {
         options ??= new TargetResolveOptions();
         var dir = Path.GetFullPath(dummyDllDirectory);
@@ -105,7 +105,7 @@ public static class TargetResolver
         }
 
         var folderName = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        return new SourceBuilderProfile
+        return new TargetProfile
         {
             Name = string.IsNullOrWhiteSpace(folderName) ? selectedTarget.Name : folderName,
             TargetFramework = string.IsNullOrWhiteSpace(options.TargetFramework) ? "net471" : options.TargetFramework,
@@ -119,7 +119,7 @@ public static class TargetResolver
     }
 
     /// <summary>Loads a resolved profile from either a DummyDll directory or a target/profile JSON file.</summary>
-    public static SourceBuilderProfile LoadProfile(string targetPath, TargetResolveOptions? options = null)
+    public static TargetProfile LoadProfile(string targetPath, TargetResolveOptions? options = null)
     {
         options ??= new TargetResolveOptions();
         var full = Path.GetFullPath(targetPath);
@@ -160,7 +160,7 @@ public static class TargetResolver
 
         if (File.Exists(full) && IsPreparedProfileFile(full))
         {
-            var existing = SourceBuilderJson.Load<PreparedProfile>(full);
+            var existing = BuildJson.Load<PreparedProfile>(full);
             BuildPipeline.ValidatePrepared(existing);
             return new ResolvedTarget(existing, full, FromCache: true);
         }
@@ -193,7 +193,7 @@ public static class TargetResolver
             throw new FileNotFoundException("Target path does not exist.", full);
         if (IsPreparedProfileFile(full))
         {
-            var prepared = SourceBuilderJson.Load<PreparedProfile>(full);
+            var prepared = BuildJson.Load<PreparedProfile>(full);
             BuildPipeline.ValidatePrepared(prepared);
             return CreateMetadata(prepared);
         }
@@ -232,7 +232,7 @@ public static class TargetResolver
     }
 
     internal static bool TryReusePrepared(
-        SourceBuilderProfile sourceProfile,
+        TargetProfile sourceProfile,
         string sourcePath,
         string preparedPath,
         out PreparedProfile? cached)
@@ -244,7 +244,7 @@ public static class TargetResolver
             var refs = sourceProfile.ReferenceDirectories.Count > 0
                 ? sourceProfile.ReferenceDirectories
                 : [Path.GetDirectoryName(sourceProfile.AssemblyPath)!];
-            var prepared = SourceBuilderJson.Load<PreparedProfile>(preparedPath);
+            var prepared = BuildJson.Load<PreparedProfile>(preparedPath);
             if (Path.GetFullPath(prepared.SourceProfilePath) != Path.GetFullPath(sourcePath) ||
                 Path.GetFullPath(prepared.SourceAssemblyPath) != Path.GetFullPath(sourceProfile.AssemblyPath) ||
                 Path.GetFullPath(prepared.IFixCoreAssemblyPath) != Path.GetFullPath(sourceProfile.IFixCoreAssemblyPath) ||
@@ -276,7 +276,7 @@ public static class TargetResolver
         return Path.Combine(baseDir, ".ifix-cache");
     }
 
-    private static string ComputeCacheKey(SourceBuilderProfile profile)
+    private static string ComputeCacheKey(TargetProfile profile)
     {
         var sb = new StringBuilder();
         sb.AppendLine(profile.Name);

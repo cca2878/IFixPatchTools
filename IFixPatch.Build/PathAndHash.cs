@@ -33,9 +33,9 @@ public static class PathAndHash
         return reader.ReadUInt64();
     }
 
-    public static SourceBuilderProfile LoadResolvedProfile(string path)
+    public static TargetProfile LoadResolvedProfile(string path)
     {
-        var profile = SourceBuilderJson.Load<SourceBuilderProfile>(path);
+        var profile = BuildJson.Load<TargetProfile>(path);
         if (!string.IsNullOrWhiteSpace(profile.DummyDllDirectory))
             profile.DummyDllDirectory = ResolveFromFile(path, profile.DummyDllDirectory);
         if (!string.IsNullOrWhiteSpace(profile.AssemblyPath))
@@ -72,7 +72,7 @@ public static class PathAndHash
 
     public static PatchManifest LoadResolvedManifest(string path)
     {
-        var manifest = SourceBuilderJson.Load<PatchManifest>(path);
+        var manifest = BuildJson.Load<PatchManifest>(path);
         manifest.Sources = ResolveSources(path, manifest.Sources, manifest.ExcludeSources);
         return manifest;
     }

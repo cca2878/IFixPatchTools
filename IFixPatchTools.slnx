@@ -11,6 +11,10 @@
     <Project Path="IFixPatch.Build/IFixPatch.Build.csproj" />
     <Project Path="IFixPatch.Build/tests/IFixPatch.Build.Tests.csproj" />
   </Folder>
+  <Folder Name="/IFixPatch.VmHarness/">
+    <Project Path="IFixPatch.VmHarness/IFixPatch.VmHarness.csproj" />
+    <Project Path="IFixPatch.VmHarness/tests/IFixPatch.VmHarness.Tests.csproj" />
+  </Folder>
   <Folder Name="/IFixPatch.Cli/">
     <Project Path="IFixPatch.Cli/IFixPatch.Cli.csproj" />
     <Project Path="IFixPatch.Cli/tests/IFixPatch.Cli.Tests.csproj" />

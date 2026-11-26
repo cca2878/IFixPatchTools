@@ -17,11 +17,11 @@ public sealed class CompilerRootFallbackTests
         using var fixture = new InjectedTargetFixture();
         var prepared = fixture.Prepare();
         var preparedPath = Path.Combine(fixture.DirectoryPath, "prepared-profile.json");
-        SourceBuilderJson.Save(preparedPath, prepared);
+        BuildJson.Save(preparedPath, prepared);
         var source = Path.Combine(fixture.DirectoryPath, "PatchImpl.cs");
         File.WriteAllText(source, "namespace Patch { public static class Replacement { public static int Compute() => 6 * 7; } }");
         var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json");
-        SourceBuilderJson.Save(manifestPath, new PatchManifest
+        BuildJson.Save(manifestPath, new PatchManifest
         {
             AssemblyName = "FallbackImplementation",
             Sources = [source],
@@ -55,7 +55,7 @@ public sealed class CompilerRootFallbackTests
         Assert.Empty(capturedError);
         Assert.Equal(originalDotnetRoot, Environment.GetEnvironmentVariable("DOTNET_ROOT"));
         Assert.Equal(existed, Directory.Exists(missingRoot));
-        var report = SourceBuilderJson.Load<BuildReport>(Path.Combine(output, "build-report.json"));
+        var report = BuildJson.Load<BuildReport>(Path.Combine(output, "build-report.json"));
         var assembly = Assembly.Load(File.ReadAllBytes(report.GraftedAssembly));
         Assert.Equal(42, assembly.GetType("Example.Calculator")!.GetMethod("Compute")!.Invoke(null, null));
         Assert.True(File.Exists(report.ImplementationAssembly));

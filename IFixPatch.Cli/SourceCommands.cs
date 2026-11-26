@@ -228,7 +228,7 @@ internal static class SourceCommands
                 string rendered;
                 if (json)
                 {
-                    rendered = JsonSerializer.Serialize(diff, SourceBuilderJson.Options) + Environment.NewLine;
+                    rendered = JsonSerializer.Serialize(diff, BuildJson.Options) + Environment.NewLine;
                 }
                 else
                 {

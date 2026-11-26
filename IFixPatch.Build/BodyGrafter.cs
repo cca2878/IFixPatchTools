@@ -47,7 +47,7 @@ public sealed partial class BodyGrafter
             prepared.ReferenceDirectories.Prepend(Path.GetDirectoryName(prepared.CompileReferenceAssemblyPath)!)
                 .Append(Path.GetDirectoryName(implementationAssemblyPath)!),
             readSymbols: true);
-        var catalog = SourceBuilderJson.Load<AssemblyCatalog>(prepared.CatalogPath);
+        var catalog = BuildJson.Load<AssemblyCatalog>(prepared.CatalogPath);
         var idMap = catalog.IdMap.ToDictionary(entry => entry.Field, StringComparer.Ordinal);
         var layout = InjectionLayout.Load(prepared);
 
@@ -71,6 +71,10 @@ public sealed partial class BodyGrafter
         }
 
         var entryPairs = entries.Select(entry => (entry.Target, entry.Implementation)).ToList();
+        GenericHelperMonomorphizer.Monomorphize(
+            implementationModule,
+            entries.Select(entry => entry.Implementation),
+            manifest.TypeBindings);
 
         var entrySet = entries.Select(entry => entry.Implementation).ToHashSet();
         var helperMethods = new List<MethodDefinition>();
@@ -232,9 +236,28 @@ public sealed partial class BodyGrafter
     {
         foreach (var (label, implementation) in methods)
         {
-            if (!implementation.HasBody || implementation.Body.ExceptionHandlers.Count == 0)
+            if (!implementation.HasBody)
                 continue;
             var instructions = implementation.Body.Instructions;
+            _locator.Enter(implementation);
+            var reportedOpcodes = new HashSet<Code>();
+            foreach (var instruction in instructions)
+            {
+                if (UnsupportedCilOpcodes.Contains(instruction.OpCode.Code) && reportedOpcodes.Add(instruction.OpCode.Code))
+                {
+                    _locator.At(instruction);
+                    diagnostics.Add(new BuildDiagnostic
+                    {
+                        Severity = "fail",
+                        Rule = "vm-unsupported-opcode",
+                        Method = label,
+                        Message = _locator.Decorate(
+                            $"Instruction '{instruction.OpCode.Name}' is not implemented by upstream IFix VirtualMachine.Execute."),
+                    });
+                }
+            }
+            if (implementation.Body.ExceptionHandlers.Count == 0)
+                continue;
             var indexOf = new Dictionary<Instruction, int>(instructions.Count);
             for (var i = 0; i < instructions.Count; i++)
                 indexOf[instructions[i]] = i;
@@ -243,7 +266,6 @@ public sealed partial class BodyGrafter
                 instruction is null ? (end ? instructions.Count : -1) : indexOf.GetValueOrDefault(instruction, -1);
 
             var handlers = implementation.Body.ExceptionHandlers;
-            _locator.Enter(implementation);
             for (var i = 0; i < handlers.Count; i++)
             {
                 var handler = handlers[i];
@@ -294,6 +316,13 @@ public sealed partial class BodyGrafter
             }
         }
     }
+
+    private static readonly HashSet<Code> UnsupportedCilOpcodes =
+    [
+        Code.Jmp, Code.Cpobj, Code.Conv_Ovf_U_Un, Code.Refanyval, Code.Ckfinite,
+        Code.Sub_Ovf, Code.Sub_Ovf_Un, Code.Arglist, Code.Localloc, Code.Endfilter,
+        Code.Cpblk, Code.Initblk,
+    ];
 
     private static List<GenericInstanceReport> ProbeGenericInstances(
         ModuleDefinition targetModule, IReadOnlyCollection<string> instances)

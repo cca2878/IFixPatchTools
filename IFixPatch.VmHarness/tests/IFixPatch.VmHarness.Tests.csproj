@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../IFixPatch.VmHarness.csproj" />
+    <ProjectReference Include="../../IFixPatch.Core/IFixPatch.Core.csproj" />
+    <Compile Include="../../IFixPatch.Core/tests/PatchTestData.cs" Link="PatchTestData.cs" />
+  </ItemGroup>
+</Project>

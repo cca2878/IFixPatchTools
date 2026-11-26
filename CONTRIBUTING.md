@@ -9,8 +9,9 @@
 | --- | --- |
 | [Core](IFixPatch.Core/tests/IFixPatch.Core.Tests.csproj) | 二进制与 IR/IL 往返、校验、VM 风险、Loader 审计、补丁对比、位模式与元数据解析 |
 | [Decompile](IFixPatch.Decompile/tests/IFixPatch.Decompile.Tests.csproj) | 合成程序集执行、VM 虚派发、栈模拟、静态状态、旁表诊断 |
-| [Build](IFixPatch.Build/tests/IFixPatch.Build.Tests.csproj) | 目标发现与缓存、注入布局、目标身份、移植、RVA/字段初始化、prepared 哈希与 manifest |
-| [Cli](IFixPatch.Cli/tests/IFixPatch.Cli.Tests.csproj) | `target` / `patch` / `source` 命令诊断、离线验证、打包溯源、装配与原输出保护 |
+| [Build](IFixPatch.Build/tests/IFixPatch.Build.Tests.csproj) | 目标发现与缓存、跨版本对比、泛型单态化、注入布局、移植、RVA/字段初始化与 manifest |
+| [VmHarness](IFixPatch.VmHarness/tests/IFixPatch.VmHarness.Tests.csproj) | 离线 VM 运行时生成、只读观察器插桩与（可选上游）真实 VM 执行 |
+| [Cli](IFixPatch.Cli/tests/IFixPatch.Cli.Tests.csproj) | `target` / `patch` / `source` 命令诊断、离线验证、合并、打包溯源与装配 |
 
 ```bash
 dotnet test IFixPatchTools.slnx -c Release
@@ -19,7 +20,7 @@ dotnet test IFixPatchTools.slnx -c Release
 dotnet test IFixPatch.Core/tests/IFixPatch.Core.Tests.csproj -c Release
 ```
 
-解决方案包含四个常规程序集（`Core`、`Decompile`、`Build`、`Cli`）及其测试；需要上游源码的 `tools/InjectFix.Cli` 适配器仍按需构建。
+解决方案包含五个常规程序集（`Core`、`Decompile`、`Build`、`VmHarness`、`Cli`）及其测试；需要上游源码的 `tools/InjectFix.Cli` 适配器仍按需构建。
 测试使用临时自建输入，不依赖上游 checkout 或现有生成产物。生产项目排除其 `tests/` 下的源码和资源，
 测试框架只供测试项目引用。测试项目的依赖版本统一放在 `Directory.Build.targets`。
 

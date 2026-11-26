@@ -73,7 +73,7 @@ internal sealed class SyntheticTargetFixture : IDisposable
         target.Write(TargetPath);
         var emptyReferences = Path.Combine(DirectoryPath, "empty-references");
         System.IO.Directory.CreateDirectory(emptyReferences);
-        SourceBuilderJson.Save(ProfilePath, new SourceBuilderProfile
+        BuildJson.Save(ProfilePath, new TargetProfile
         {
             Name = "synthetic",
             AssemblyPath = TargetPath,

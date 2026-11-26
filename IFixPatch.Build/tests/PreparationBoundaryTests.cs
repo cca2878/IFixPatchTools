@@ -55,7 +55,7 @@ public sealed class PreparationBoundaryTests
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(patch))), prepared.KnownPatchSha256);
         Assert.Equal("Example.Game, Version=2.3.4.0, Culture=neutral, PublicKeyToken=null", prepared.TargetAssemblyIdentity);
         BuildPipeline.ValidatePrepared(prepared);
-        var saved = SourceBuilderJson.Load<PreparedProfile>(Path.Combine(fixture.DirectoryPath, "prepared", "prepared-profile.json"));
+        var saved = BuildJson.Load<PreparedProfile>(Path.Combine(fixture.DirectoryPath, "prepared", "prepared-profile.json"));
         Assert.Equal(prepared.KnownPatchSha256, saved.KnownPatchSha256);
     }
 
@@ -87,7 +87,7 @@ public sealed class PreparationBoundaryTests
     {
         using var fixture = new SyntheticTargetFixture();
         fixture.Change(module => module.GetType("Example.Calculator").Fields.Add(new FieldDefinition("AccessLevel", attributes, module.TypeSystem.Int32)));
-        var prepared = fixture.Prepare(); var catalog = SourceBuilderJson.Load<FieldCatalog>(prepared.FieldCatalogPath);
+        var prepared = fixture.Prepare(); var catalog = BuildJson.Load<FieldCatalog>(prepared.FieldCatalogPath);
         Assert.Equal(visibility, catalog.Types.Single(type => type.Type == "Example.Calculator").Fields.Single(field => field.Name == "AccessLevel").Visibility);
         using var clean = AssemblyDefinition.ReadAssembly(prepared.CleanAssemblyPath);
         using var compile = AssemblyDefinition.ReadAssembly(prepared.CompileReferenceAssemblyPath);
@@ -106,7 +106,7 @@ public sealed class PreparationBoundaryTests
             owner.Fields.Add(new FieldDefinition("Static", FieldAttributes.Private | FieldAttributes.Static, module.TypeSystem.Int32));
             owner.Fields.Add(new FieldDefinition("Constant", FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault, module.TypeSystem.Int32) { Constant = 42 });
         });
-        var prepared = fixture.Prepare(); var fields = SourceBuilderJson.Load<FieldCatalog>(prepared.FieldCatalogPath).Types.Single(type => type.Type == "Example.Calculator").Fields;
+        var prepared = fixture.Prepare(); var fields = BuildJson.Load<FieldCatalog>(prepared.FieldCatalogPath).Types.Single(type => type.Type == "Example.Calculator").Fields;
         Assert.True(fields.Single(field => field.Name == "Readonly").IsInitOnly);
         Assert.False(fields.Single(field => field.Name == "Readonly").IsStatic);
         Assert.True(fields.Single(field => field.Name == "Static").IsStatic);
@@ -123,7 +123,7 @@ public sealed class PreparationBoundaryTests
     public void CatalogRecognizesMetadataBackingFieldNamesRatherThanDumpRendering(string name, string? property)
     {
         using var fixture = new SyntheticTargetFixture(); fixture.Change(module => module.GetType("Example.Calculator").Fields.Add(new FieldDefinition(name, FieldAttributes.Private, module.TypeSystem.Int32)));
-        var prepared = fixture.Prepare(); var field = SourceBuilderJson.Load<FieldCatalog>(prepared.FieldCatalogPath).Types.Single(type => type.Type == "Example.Calculator").Fields.Single(field => field.Name == name);
+        var prepared = fixture.Prepare(); var field = BuildJson.Load<FieldCatalog>(prepared.FieldCatalogPath).Types.Single(type => type.Type == "Example.Calculator").Fields.Single(field => field.Name == name);
         Assert.Equal(property, field.BackedProperty); Assert.Equal(property is not null, field.IsBackingField);
     }
 
@@ -144,8 +144,8 @@ public sealed class PreparationBoundaryTests
         var changed = Assert.Single(owner.Events); Assert.True(changed.AddMethod.IsPublic); Assert.True(changed.RemoveMethod.IsPublic);
     }
 
-    private static SourceBuilderProfile LoadProfile(SyntheticTargetFixture fixture) => SourceBuilderJson.Load<SourceBuilderProfile>(fixture.ProfilePath);
-    private static void SaveProfile(SyntheticTargetFixture fixture, SourceBuilderProfile profile) => SourceBuilderJson.Save(fixture.ProfilePath, profile);
+    private static TargetProfile LoadProfile(SyntheticTargetFixture fixture) => BuildJson.Load<TargetProfile>(fixture.ProfilePath);
+    private static void SaveProfile(SyntheticTargetFixture fixture, TargetProfile profile) => BuildJson.Save(fixture.ProfilePath, profile);
 
     private static string WriteKnownPatch(SyntheticTargetFixture fixture, string conflict)
     {

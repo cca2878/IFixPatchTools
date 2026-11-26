@@ -64,7 +64,7 @@ public sealed class BaseProxyAndDiagnosticsTests
         File.WriteAllText(Path.Combine(srcDir, "Main.cs"), "namespace Patch { public static partial class Replacement { public static int Compute() => 42; } }");
         File.WriteAllText(Path.Combine(srcDir, "Excluded.cs"), "namespace Patch { public static partial class Replacement { this is invalid c# } }");
         var manifestPath = Path.Combine(fixture.DirectoryPath, "patch.json");
-        SourceBuilderJson.Save(manifestPath, new PatchManifest
+        BuildJson.Save(manifestPath, new PatchManifest
         {
             AssemblyName = "ExcludeTest",
             Sources = ["src/*.cs"],

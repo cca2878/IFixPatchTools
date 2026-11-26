@@ -13,10 +13,10 @@ internal sealed class CompilerCommandFixture : IDisposable
 
     public CompilerCommandFixture()
     {
-        SourceBuilderJson.Save(PreparedPath, _target.Prepare());
+        BuildJson.Save(PreparedPath, _target.Prepare());
         var source = Path.Combine(DirectoryPath, "Replacement.cs");
         File.WriteAllText(source, "namespace Patch {public static class Replacement {public static int Compute()=>6*7;}}");
-        SourceBuilderJson.Save(ManifestPath, new PatchManifest
+        BuildJson.Save(ManifestPath, new PatchManifest
         {
             AssemblyName = "CompilerContracts",
             Sources = [source],

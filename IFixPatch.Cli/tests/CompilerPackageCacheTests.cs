@@ -42,7 +42,7 @@ public sealed class CompilerPackageCacheTests
             return;
         }
         Assert.True(result.ExitCode == 0, result.Output + result.Error);
-        var report = SourceBuilderJson.Load<BuildReport>(Path.Combine(fixture.OutputPath, "build-report.json"));
+        var report = BuildJson.Load<BuildReport>(Path.Combine(fixture.OutputPath, "build-report.json"));
         var assembly = Assembly.Load(File.ReadAllBytes(report.GraftedAssembly));
         Assert.Equal(42, assembly.GetType("Example.Calculator")!.GetMethod("Compute")!.Invoke(null, null));
     }
@@ -59,7 +59,7 @@ public sealed class CompilerPackageCacheTests
         var result = await fixture.BuildAsync(new() { ["NUGET_PACKAGES"] = cache });
         Assert.True(result.ExitCode == 0, result.Output + result.Error);
         Assert.Equal(original, Environment.GetEnvironmentVariable("NUGET_PACKAGES"));
-        var report = SourceBuilderJson.Load<BuildReport>(Path.Combine(fixture.OutputPath, "build-report.json"));
+        var report = BuildJson.Load<BuildReport>(Path.Combine(fixture.OutputPath, "build-report.json"));
         var assembly = Assembly.Load(File.ReadAllBytes(report.GraftedAssembly));
         Assert.Equal(42, assembly.GetType("Example.Calculator")!.GetMethod("Compute")!.Invoke(null, null));
     }

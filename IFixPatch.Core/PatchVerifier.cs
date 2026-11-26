@@ -67,7 +67,8 @@ public static class PatchVerifier
         var roundTrip = PatchWriter.WriteToBytes(patch);
         var byteIdentical = sourceBytes.AsSpan().SequenceEqual(roundTrip);
 
-        var errors = PatchValidation.Validate(patch, metadata.TryGetOpCodeMap());
+        var map = metadata.TryGetOpCodeMap();
+        var errors = PatchValidation.Validate(patch, map);
         if (!patch.FullyParsed)
             errors.Add("Patch did not fully parse: " + patch.ParseNote);
         if (patch.TrailingBytes != 0)
@@ -83,7 +84,7 @@ public static class PatchVerifier
         if (options.RequireNonEmptyMethodBodies && nonEmptyMethods != patch.Methods.Count)
             errors.Add($"Patch contains {patch.Methods.Count - nonEmptyMethods} empty method bodies.");
 
-        var hazards = PatchHazardCheck.Check(patch);
+        var hazards = PatchHazardCheck.Check(patch, map);
         foreach (var hazard in hazards)
             errors.Add($"[{hazard.Rule}] {hazard.Message}");
 

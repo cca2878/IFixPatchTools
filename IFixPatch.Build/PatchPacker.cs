@@ -101,7 +101,7 @@ public static class PatchPacker
                     adapterDir,
                     new AdapterBuildOptions { ProjectPath = resolvedProject, InjectFixRoot = options.InjectFixRoot },
                     cancellationToken);
-                SourceBuilderJson.Save(fingerprintPath, new AdapterFingerprint
+                BuildJson.Save(fingerprintPath, new AdapterFingerprint
                 {
                     AdapterCoreSourceSha256 = prepared.AdapterCoreSourceSha256,
                     ProjectPath = resolvedProject,
@@ -146,7 +146,7 @@ public static class PatchPacker
         });
         var verifyPath = outputPatchPath + ".verify.json";
         Directory.CreateDirectory(Path.GetDirectoryName(verifyPath)!);
-        File.WriteAllText(verifyPath, JsonSerializer.Serialize(verifyReport, SourceBuilderJson.Options));
+        File.WriteAllText(verifyPath, JsonSerializer.Serialize(verifyReport, BuildJson.Options));
 
         // 6. Re-verify source integrity against mid-build modification & emit provenance summary
         var driftedSources = buildReport.Sources
@@ -157,7 +157,7 @@ public static class PatchPacker
             throw new InvalidDataException("Patch source changed during pack: " + string.Join(", ", driftedSources));
 
         var provenancePath = outputPatchPath + ".provenance.json";
-        SourceBuilderJson.Save(provenancePath, new
+        BuildJson.Save(provenancePath, new
         {
             target = targetPath,
             targetSha256 = File.Exists(targetPath) ? PathAndHash.Sha256(targetPath) : null,
@@ -200,7 +200,7 @@ public static class PatchPacker
         if (!File.Exists(adapterAssembly) || !File.Exists(fingerprintPath)) return false;
         try
         {
-            var fingerprint = SourceBuilderJson.Load<AdapterFingerprint>(fingerprintPath);
+            var fingerprint = BuildJson.Load<AdapterFingerprint>(fingerprintPath);
             return fingerprint.AdapterCoreSourceSha256 == prepared.AdapterCoreSourceSha256 &&
                    fingerprint.ProjectPath == projectPath &&
                    fingerprint.InjectFixRoot == injectFixRoot &&

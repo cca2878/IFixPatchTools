@@ -40,7 +40,7 @@ public sealed class ProfileInputValidationTests
         using var fixture = new SyntheticTargetFixture();
         var path = Path.Combine(fixture.DirectoryPath, "null-profile.json");
         File.WriteAllText(path, "null");
-        Assert.Throws<InvalidDataException>(() => SourceBuilderJson.Load<SourceBuilderProfile>(path));
+        Assert.Throws<InvalidDataException>(() => BuildJson.Load<TargetProfile>(path));
     }
 
     [Theory]
@@ -50,10 +50,10 @@ public sealed class ProfileInputValidationTests
     {
         using var fixture = new SyntheticTargetFixture();
         var prepared = fixture.Prepare();
-        var layout = SourceBuilderJson.Load<InjectionLayout>(prepared.InjectionLayoutPath);
+        var layout = BuildJson.Load<InjectionLayout>(prepared.InjectionLayoutPath);
         if (mismatch == "format") layout.Format = "injectfix-v999";
         else layout.TargetAssemblyIdentity = "Other.Game, Version=2.3.4.0, Culture=neutral, PublicKeyToken=null";
-        SourceBuilderJson.Save(prepared.InjectionLayoutPath, layout);
+        BuildJson.Save(prepared.InjectionLayoutPath, layout);
         Assert.Contains("run prepare again", Assert.Throws<InvalidDataException>(() => InjectionLayout.Load(prepared)).Message);
     }
 

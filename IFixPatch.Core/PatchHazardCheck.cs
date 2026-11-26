@@ -8,18 +8,38 @@ public sealed record VmHazard(
     int? InnerHandlerIndex = null);
 
 /// <summary>
-/// Checks IFix VM runtime semantic hazards in decoded patch methods.
+/// Checks IFix VM runtime semantic hazards in decoded patch methods:
+/// unsupported exception handler kinds (filter/fault), nested finally inside finally
+/// (single leavePoint per frame), and opcodes unhandled by upstream VirtualMachine.Execute.
 /// Separate from <see cref="PatchValidation"/> so lossless inspection and round-trip tools
 /// remain able to process arbitrary binary patches.
 /// </summary>
 public static class PatchHazardCheck
 {
-    public static List<VmHazard> Check(PatchFile patch)
+    /// <summary>
+    /// Canonical IFix.Core.Code mnemonics that exist in Instruction.cs but have no case
+    /// in upstream VirtualMachine.Execute (falling into default NotImplementedException).
+    /// </summary>
+    public static readonly IReadOnlySet<string> UnsupportedVmOpcodes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "Break", "Jmp", "Cpobj", "Conv_Ovf_U_Un", "Refanyval", "Ckfinite",
+        "Sub_Ovf", "Sub_Ovf_Un", "Arglist", "Localloc", "Endfilter",
+        "Unaligned", "Tail", "Cpblk", "Initblk", "No", "Readonly",
+    };
+
+    public static List<VmHazard> Check(PatchFile patch) => Check(patch, null);
+
+    public static List<VmHazard> Check(PatchFile patch, OpCodeMap? map)
     {
         var hazards = new List<VmHazard>();
         foreach (var method in patch.Methods)
         {
-            if (method.IsEmpty || method.Handlers.Count == 0) continue;
+            if (method.IsEmpty) continue;
+
+            if (map is not null && !map.IsEmpty)
+                CheckUnsupportedOpcodes(method, map, hazards);
+
+            if (method.Handlers.Count == 0) continue;
             var handlers = method.Handlers;
             for (var i = 0; i < handlers.Count; i++)
             {
@@ -64,5 +84,39 @@ public static class PatchHazardCheck
             }
         }
         return hazards;
+    }
+
+    private static void CheckUnsupportedOpcodes(IFixMethod method, OpCodeMap map, List<VmHazard> hazards)
+    {
+        var code = method.Code;
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < code.Count; i++)
+        {
+            if (!map.TryName(code[i].Code, out var name) || name is null)
+                continue;
+            if (name is "Ldc_I8" or "Ldc_R8")
+            {
+                i++;
+                continue;
+            }
+            if (name == "Switch")
+            {
+                var count = code[i].Operand;
+                if (count > 0)
+                {
+                    var slots = (int)(((long)count + 1) / 2);
+                    if (slots <= code.Count - i - 1)
+                        i += slots;
+                }
+                continue;
+            }
+            if (UnsupportedVmOpcodes.Contains(name) && reported.Add(name))
+            {
+                hazards.Add(new(
+                    method.Id,
+                    "unsupported-vm-opcode",
+                    $"method#{method.Id} @pc={i}: opcode '{name}' is not implemented by upstream IFix VirtualMachine.Execute."));
+            }
+        }
     }
 }

@@ -8,8 +8,7 @@
 
 - 普通同步 replacement 方法：局部变量、分支和异常表。
 - 目标与外部程序集成员的引用重绑定。
-- 补丁内部 helper：静态、非泛型、有方法体且不是构造函数。通过 `process_cfg` 第 2 段登记，
-  由 `getMethodId` 翻译为 `CallType.Internal`，不占 fix list 和 IDMAP slot。
+- 补丁内部 helper：静态、有方法体且不是构造函数；非泛型静态 helper 通过 `process_cfg` 第 2 段登记为 `CallType.Internal`，**补丁自有泛型静态 helper（非泛型声明类上）在移植前按闭合调用实参自动单态化**（含嵌套泛型 helper 递归展开与无限递归膨胀拦截），均不占 fix list 和 IDMAP slot。
 - 闭合泛型类型上的成员，以及作为 extern 引用的泛型方法实例。
   `writeMethod` 会保存方法泛型实参；调用可用性仍需核对目标 AOT 实现。
 - 多文件、`partial` 和跨静态类型的 helper。
@@ -21,14 +20,14 @@
 - 原始类型与枚举的常量数组初始化（`new int[] { ... }` 等）：`build` 在移植前自动将编译器生成的 RVA 字段 + `RuntimeHelpers.InitializeArray` 降级为逐元素赋值，不引入 `<PrivateImplementationDetails>`。
 - 多维数组成员（如 `new T[r, c]` 及索引访问）的引用重绑定（AOT 可用性仍需核对目标运行时）。
 - 目标原生基类代理（`__iFixBaseProxy_*` / `<>iFixBaseProxy_*`）：在 `compile-ref` 中统一以 `__iFixBaseProxy_*` 暴露，`build` 核对 `injection-layout.json` 的 `BaseProxyMethods` 后改绑为对应原生外部调用。
-- VM 异常处理风险静态检查：`build` 与 `verify` 拒绝 `finally` handler 内嵌套 `try...finally`（IFix VM 每帧单 `leavePoint` 会覆盖外层延续点）以及 `filter`/`fault` 块。
+- VM 风险静态检查：`source compile` 与 `patch verify` 拒绝 `finally` handler 内嵌套 `try...finally`（IFix VM 每帧单 `leavePoint` 会覆盖外层延续点）、`filter`/`fault` 块，以及上游 `VirtualMachine.Execute` 未实现的 17 个指令。
 
 ## 不支持的形态
 
 | 形态 | 原因或替代方式 |
 | --- | --- |
 | 多模块程序集、模块作用域的类型引用 | 准备与移植只处理单个主模块；入口明确拒绝，避免遗漏其他模块 |
-| 泛型 patch 入口、泛型 helper | 上游 `addInterpretMethod` / `getMethodId` 拒绝解释泛型方法；尚未实现单态化 |
+| 泛型 patch 入口、泛型声明类上的 helper | 上游 `addInterpretMethod` / `getMethodId` 拒绝解释泛型方法；仅非泛型声明类上的补丁自有泛型静态 helper 支持按调用点单态化 |
 | 被移植 IL 中的开放泛型形参 | 缺少可用于替换形参的具体类型 |
 | 字段类型内嵌声明类型形参，如 `T[]`、`List<T>` | 上游字段序列化未传泛型上下文；改用可用的属性或非泛型访问器 |
 | 新增值类型、泛型类型、原生类继承、struct async 状态机 | 超出当前非泛型引用类型图的移植范围 |

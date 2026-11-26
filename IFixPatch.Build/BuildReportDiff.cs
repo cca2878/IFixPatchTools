@@ -76,8 +76,8 @@ public static class BuildReportDiff
     {
         leftReportPath = Path.GetFullPath(leftReportPath);
         rightReportPath = Path.GetFullPath(rightReportPath);
-        var left = SourceBuilderJson.Load<BuildReport>(leftReportPath);
-        var right = SourceBuilderJson.Load<BuildReport>(rightReportPath);
+        var left = BuildJson.Load<BuildReport>(leftReportPath);
+        var right = BuildJson.Load<BuildReport>(rightReportPath);
         return Compare(left, right, leftReportPath, rightReportPath);
     }
 

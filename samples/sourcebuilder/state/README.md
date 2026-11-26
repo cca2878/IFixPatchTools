@@ -4,9 +4,9 @@
 本模板为 `Example.Calculator` 增加 VM 旁表字段和属性，并使用补丁自有静态计数。
 
 ```bash
-dotnet run -c Release --project IFixPatch.SourceBuilder -- build .work/prepared/prepared-profile.json samples/sourcebuilder/state/patch.json -o .work/state
-dotnet run -c Release --project IFixPatch.SourceBuilder -- generate .work/prepared/prepared-profile.json .work/state/build-report.json -o .work/state/patch.bytes
-dotnet run -c Release --project IFixPatch.SourceBuilder -- verify .work/prepared/prepared-profile.json .work/state/patch.bytes --build-report .work/state/build-report.json
+dotnet run -c Release --project IFixPatch.Cli -- source compile .work/prepared/prepared-profile.json samples/sourcebuilder/state/patch.json -o .work/state
+dotnet run -c Release --project IFixPatch.Cli -- source generate .work/prepared/prepared-profile.json .work/state/build-report.json -o .work/state/patch.bytes
+dotnet run -c Release --project IFixPatch.Cli -- patch verify .work/state/patch.bytes --target .work/prepared/prepared-profile.json --build-report .work/state/build-report.json
 ```
 
 `typeBindings` 将实现程序集的扩展类型绑定到已有目标类型；源码用经 object 的显式转换访问新成员。

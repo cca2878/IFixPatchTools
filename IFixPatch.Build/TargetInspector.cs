@@ -76,8 +76,8 @@ public static class TargetInspector
 
         BuildPipeline.ValidatePrepared(prepared);
         var layout = InjectionLayout.Load(prepared);
-        var catalog = SourceBuilderJson.Load<AssemblyCatalog>(prepared.CatalogPath);
-        var fieldCatalog = SourceBuilderJson.Load<FieldCatalog>(prepared.FieldCatalogPath);
+        var catalog = BuildJson.Load<AssemblyCatalog>(prepared.CatalogPath);
+        var fieldCatalog = BuildJson.Load<FieldCatalog>(prepared.FieldCatalogPath);
         var (bridges, wrappers) = LoadContracts(prepared, layout);
 
         var result = new TargetInspectResult
@@ -140,7 +140,7 @@ public static class TargetInspector
     public static ScaffoldResult Scaffold(PreparedProfile prepared, ScaffoldOptions options)
     {
         BuildPipeline.ValidatePrepared(prepared);
-        var catalog = SourceBuilderJson.Load<AssemblyCatalog>(prepared.CatalogPath);
+        var catalog = BuildJson.Load<AssemblyCatalog>(prepared.CatalogPath);
         var idMap = catalog.IdMap.ToDictionary(entry => entry.Field, entry => entry.Slot, StringComparer.Ordinal);
 
         using var clean = AssemblyDefinition.ReadAssembly(prepared.CleanAssemblyPath, new ReaderParameters { InMemory = true });
@@ -179,7 +179,7 @@ public static class TargetInspector
 
         var returnCSharp = FormatCSharpType(target.ReturnType);
         var implSignature = $"{target.ReturnType.FullName} {options.Namespace}.{options.ClassName}::{implMethodName}({string.Join(",", cecilParameters)})";
-        var bindingJson = JsonSerializer.Serialize(new { target = target.FullName, implementation = implSignature }, SourceBuilderJson.Options);
+        var bindingJson = JsonSerializer.Serialize(new { target = target.FullName, implementation = implSignature }, BuildJson.Options);
 
         var stub = new StringBuilder();
         stub.AppendLine($"// Target: {target.FullName} (IDMAP slot {slot})");

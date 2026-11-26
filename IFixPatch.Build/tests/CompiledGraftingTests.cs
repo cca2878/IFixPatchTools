@@ -167,7 +167,7 @@ public sealed class CompiledGraftingTests
     }
 
     [Fact]
-    public void GenericImplementationHelpersRequireMonomorphization()
+    public void GenericStaticImplementationHelpersAreMonomorphizedAutomatically()
     {
         using var fixture = new SyntheticTargetFixture();
         var manifest = CompilerPipelineTests.WriteSource(fixture, """
@@ -176,9 +176,9 @@ public sealed class CompiledGraftingTests
               static T Identity<T>(T value) => value;
             } }
             """);
-        var error = Assert.Throws<NotSupportedException>(() => CompilerPipelineTests.CompileAndGraft(fixture, Prepare(fixture), manifest));
-        Assert.Contains("Generic implementation", error.Message);
-        Assert.False(File.Exists(Path.Combine(fixture.DirectoryPath, "grafted.dll")));
+        var (grafter, output) = CompilerPipelineTests.CompileAndGraft(fixture, Prepare(fixture), manifest);
+        Assert.Single(grafter.Helpers);
+        Assert.Equal(42, Assembly.Load(File.ReadAllBytes(output)).GetType("Example.Calculator")!.GetMethod("Compute")!.Invoke(null, null));
     }
 
     internal static PreparedProfile Prepare(SyntheticTargetFixture fixture)

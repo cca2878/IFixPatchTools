@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace IFixPatch.Build;
 
-public sealed class SourceBuilderProfile
+public sealed class TargetProfile
 {
     public string Name { get; set; } = "";
     public string TargetFramework { get; set; } = "net471";
@@ -310,7 +310,7 @@ public sealed class GraftHelperReport
     public int ExceptionHandlerCount { get; set; }
 }
 
-public static class SourceBuilderJson
+public static class BuildJson
 {
     public static readonly JsonSerializerOptions Options = new()
     {

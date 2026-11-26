@@ -13,7 +13,7 @@ public sealed class AssemblyPreparer
         return Prepare(profile, profilePath, outputDirectory);
     }
 
-    public PreparedProfile Prepare(SourceBuilderProfile profile, string sourceProfilePath, string outputDirectory)
+    public PreparedProfile Prepare(TargetProfile profile, string sourceProfilePath, string outputDirectory)
     {
         sourceProfilePath = Path.GetFullPath(sourceProfilePath);
         outputDirectory = Path.GetFullPath(outputDirectory);
@@ -109,18 +109,18 @@ public sealed class AssemblyPreparer
             CompileReferenceAssemblySha256 = PathAndHash.Sha256(compileRefPath),
         };
 
-        SourceBuilderJson.Save(Path.Combine(outputDirectory, "prepare-report.json"), report);
-        SourceBuilderJson.Save(layoutPath, layout);
+        BuildJson.Save(Path.Combine(outputDirectory, "prepare-report.json"), report);
+        BuildJson.Save(layoutPath, layout);
         prepared.InjectionLayoutSha256 = PathAndHash.Sha256(layoutPath);
-        SourceBuilderJson.Save(catalogPath, catalog);
+        BuildJson.Save(catalogPath, catalog);
         prepared.CatalogSha256 = PathAndHash.Sha256(catalogPath);
-        SourceBuilderJson.Save(fieldCatalogPath, fieldCatalog);
+        BuildJson.Save(fieldCatalogPath, fieldCatalog);
         prepared.FieldCatalogSha256 = PathAndHash.Sha256(fieldCatalogPath);
-        SourceBuilderJson.Save(Path.Combine(outputDirectory, "prepared-profile.json"), prepared);
+        BuildJson.Save(Path.Combine(outputDirectory, "prepared-profile.json"), prepared);
         return prepared;
     }
 
-    private static void ValidateProfile(SourceBuilderProfile profile)
+    private static void ValidateProfile(TargetProfile profile)
     {
         if (string.IsNullOrWhiteSpace(profile.Name))
             throw new InvalidDataException("Profile name is required.");

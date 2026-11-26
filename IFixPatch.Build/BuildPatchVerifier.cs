@@ -26,7 +26,7 @@ public static class BuildPatchVerifier
         patchPath = Path.GetFullPath(patchPath);
         var buildReport = options.BuildReportPath is null
             ? null
-            : SourceBuilderJson.Load<BuildReport>(Path.GetFullPath(options.BuildReportPath));
+            : BuildJson.Load<BuildReport>(Path.GetFullPath(options.BuildReportPath));
         var expectedInternalMethods = buildReport is null || buildReport.HasTypeGraph
             ? (int?)null
             : buildReport.Helpers.Count;
@@ -59,7 +59,7 @@ public static class BuildPatchVerifier
                 report.Errors.Add("Type-graph patches require the generation report produced by generate.");
             else
             {
-                var generation = SourceBuilderJson.Load<GenerationReport>(generationPath);
+                var generation = BuildJson.Load<GenerationReport>(generationPath);
                 if (generation.PatchSha256 != PathAndHash.Sha256(patchPath) ||
                     generation.BuildReportSha256 != PathAndHash.Sha256(Path.GetFullPath(options.BuildReportPath!)))
                     report.Errors.Add("Generation report does not match the patch or build report.");

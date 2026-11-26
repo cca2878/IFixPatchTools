@@ -57,7 +57,7 @@ internal sealed class PreparedProfileFixture : IDisposable
             InterfaceBridgeType = "IFix.ILFixInterfaceBridge",
             WrapperManagerType = "IFix.WrappersManagerImpl",
         };
-        SourceBuilderJson.Save(layoutPath, layout);
+        BuildJson.Save(layoutPath, layout);
         Prepared = new PreparedProfile
         {
             Name = "synthetic",
@@ -82,7 +82,7 @@ internal sealed class PreparedProfileFixture : IDisposable
             ReferenceDirectories = [empty, metadata, runtime],
             KnownPatchMagic = 42,
         };
-        SourceBuilderJson.Save(ProfilePath, Prepared);
+        BuildJson.Save(ProfilePath, Prepared);
         Patch = new PatchFile
         {
             FullyParsed = true,
@@ -137,7 +137,7 @@ internal sealed class PreparedProfileFixture : IDisposable
         target.Write(Prepared.SourceAssemblyPath);
         var hash = PathAndHash.Sha256(Prepared.SourceAssemblyPath);
         Prepared.SourceAssemblySha256 = hash; Prepared.CleanAssemblySha256 = hash; Prepared.CompileReferenceAssemblySha256 = hash;
-        SourceBuilderJson.Save(ProfilePath, Prepared);
+        BuildJson.Save(ProfilePath, Prepared);
         Report.PreparedProfileSha256 = PathAndHash.Sha256(ProfilePath);
         Report.ImplementationAssemblySha256 = hash; Report.GraftedAssemblySha256 = hash;
         Report.Bindings[0].Target = method.FullName;
@@ -152,10 +152,10 @@ internal sealed class PreparedProfileFixture : IDisposable
     public void Save()
     {
         PatchWriter.WriteFile(PatchPath, Patch);
-        SourceBuilderJson.Save(ReportPath, Report);
+        BuildJson.Save(ReportPath, Report);
     }
 
-    public void SaveGenerationReport() => SourceBuilderJson.Save(PatchPath + ".generation.json", new GenerationReport
+    public void SaveGenerationReport() => BuildJson.Save(PatchPath + ".generation.json", new GenerationReport
     {
         PatchSha256 = PathAndHash.Sha256(PatchPath),
         BuildReportSha256 = PathAndHash.Sha256(ReportPath),

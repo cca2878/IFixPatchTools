@@ -7,16 +7,16 @@
 `prepare` 输出的 `catalog.json`、`field-catalog.json` 与 `injection-layout.json` 可直接用 `inspect` 和 `scaffold` 查询：
 
 ```bash
-# 查看准备产物概览
-dotnet run --no-build -c Release --project IFixPatch.SourceBuilder -- inspect .work/prepared/prepared-profile.json
+# 查看宿主目标概览（可直接传 DummyDll 目录或 prepared-profile.json）
+dotnet run --no-build -c Release --project IFixPatch.Cli -- target inspect DummyDll
 
 # 搜索方法（含 IDMAP slot）、字段、可用接口桥与委托包装器签名
-dotnet run --no-build -c Release --project IFixPatch.SourceBuilder -- \
-  inspect .work/prepared/prepared-profile.json --methods Example.Calculator::Add --fields Offset --bridges --wrappers
+dotnet run --no-build -c Release --project IFixPatch.Cli -- \
+  target inspect DummyDll --methods Example.Calculator::Add --fields Offset --bridges --wrappers
 
 # 生成带正确显式 self 参数的 C# 替换桩与 patch.json 绑定片段
-dotnet run --no-build -c Release --project IFixPatch.SourceBuilder -- \
-  scaffold .work/prepared/prepared-profile.json --target "System.Int32 Example.Calculator::Add(System.Int32)"
+dotnet run --no-build -c Release --project IFixPatch.Cli -- \
+  source scaffold DummyDll --signature "System.Int32 Example.Calculator::Add(System.Int32)"
 ```
 
 加 `--json` 可输出结构化 JSON 供脚本消费。字段可见性来自未改动的输入程序集；编译引用会放宽访问权限。

@@ -109,8 +109,8 @@ public static class PatchGenerator
         buildReportPath = Path.GetFullPath(buildReportPath);
         var output = Path.GetFullPath(outputPatchPath);
 
-        var prepared = SourceBuilderJson.Load<PreparedProfile>(preparedProfilePath);
-        var report = SourceBuilderJson.Load<BuildReport>(buildReportPath);
+        var prepared = BuildJson.Load<PreparedProfile>(preparedProfilePath);
+        var report = BuildJson.Load<BuildReport>(buildReportPath);
         BuildPipeline.ValidatePrepared(prepared);
         ValidateBuildReport(report, preparedProfilePath);
         if (options.InjectFixPath is not null && options.InjectFixRoot is not null)
@@ -155,7 +155,7 @@ public static class PatchGenerator
                 Methods = patch.Methods.Count,
                 InternalMethods = patch.Methods.Count - patch.FixList.Count,
             };
-            SourceBuilderJson.Save(generationPath, generationReport);
+            BuildJson.Save(generationPath, generationReport);
         }
         finally
         {

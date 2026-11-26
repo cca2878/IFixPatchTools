@@ -81,4 +81,31 @@ public sealed class VmHazardTests
         Assert.Contains(hazards, h => h.Rule == "nested-finally");
         Assert.Equal(2, hazards.Count(h => h.Rule == "unsupported-eh-kind"));
     }
+
+    [Fact]
+    public void FlagsOpcodesUnhandledByUpstreamVirtualMachine()
+    {
+        var map = OpCodeMap.FromPairs([(1, "StackSpace"), (2, "Localloc"), (3, "Sub_Ovf"), (4, "Ret")]);
+        var patch = new PatchFile
+        {
+            Methods =
+            [
+                new IFixMethod
+                {
+                    Id = 0,
+                    Code =
+                    [
+                        new Instr { Code = 1, Operand = 2 },
+                        new Instr { Code = 2, Operand = 0 },
+                        new Instr { Code = 3, Operand = 0 },
+                        new Instr { Code = 4, Operand = 0 },
+                    ],
+                },
+            ],
+        };
+
+        var hazards = PatchHazardCheck.Check(patch, map);
+        Assert.Contains(hazards, h => h.Rule == "unsupported-vm-opcode" && h.Message.Contains("Localloc"));
+        Assert.Contains(hazards, h => h.Rule == "unsupported-vm-opcode" && h.Message.Contains("Sub_Ovf"));
+    }
 }

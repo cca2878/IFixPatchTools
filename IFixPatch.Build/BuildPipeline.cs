@@ -7,7 +7,7 @@ public sealed class BuildPipeline
         preparedProfilePath = Path.GetFullPath(preparedProfilePath);
         manifestPath = Path.GetFullPath(manifestPath);
         outputDirectory = Path.GetFullPath(outputDirectory);
-        var prepared = SourceBuilderJson.Load<PreparedProfile>(preparedProfilePath);
+        var prepared = BuildJson.Load<PreparedProfile>(preparedProfilePath);
         var manifest = PathAndHash.LoadResolvedManifest(manifestPath);
         PathAndHash.RequireAssemblyFileName(manifest.AssemblyName, "Implementation assembly name");
         ValidatePrepared(prepared);
@@ -51,7 +51,7 @@ public sealed class BuildPipeline
             Size = grafter.Size,
             Diagnostics = [.. grafter.Diagnostics],
         };
-        SourceBuilderJson.Save(Path.Combine(outputDirectory, "build-report.json"), report);
+        BuildJson.Save(Path.Combine(outputDirectory, "build-report.json"), report);
         return report;
     }
 

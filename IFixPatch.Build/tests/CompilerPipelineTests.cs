@@ -196,8 +196,8 @@ public sealed class CompilerPipelineTests
         using var fixture = new SyntheticTargetFixture();
         var prepared = fixture.Prepare();
         var manifest = WriteSource(fixture, "namespace Patch { public static class Replacement { public static int Compute() => Double(20) + 2; static int Double(int x) => x * 2; static int Unused() => 999; } }");
-        var profilePath = Path.Combine(fixture.DirectoryPath, "prepared.json"); SourceBuilderJson.Save(profilePath, prepared);
-        var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json"); SourceBuilderJson.Save(manifestPath, manifest);
+        var profilePath = Path.Combine(fixture.DirectoryPath, "prepared.json"); BuildJson.Save(profilePath, prepared);
+        var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json"); BuildJson.Save(manifestPath, manifest);
         var output = Path.Combine(fixture.DirectoryPath, "build");
         var report = new BuildPipeline().Build(profilePath, manifestPath, output);
         Assert.Equal(42, Assembly.Load(File.ReadAllBytes(report.GraftedAssembly)).GetType("Example.Calculator")!.GetMethod("Compute")!.Invoke(null, null));
@@ -210,7 +210,7 @@ public sealed class CompilerPipelineTests
         Assert.Equal(Hash(report.ImplementationAssembly), report.ImplementationAssemblySha256);
         Assert.Equal(Hash(report.GraftedAssembly), report.GraftedAssemblySha256);
         Assert.Equal(Hash(report.ProcessConfig), report.ProcessConfigSha256);
-        var persisted = SourceBuilderJson.Load<BuildReport>(Path.Combine(output, "build-report.json"));
+        var persisted = BuildJson.Load<BuildReport>(Path.Combine(output, "build-report.json"));
         Assert.Equal(report.GraftedAssemblySha256, persisted.GraftedAssemblySha256);
         Assert.Equal(3, Assert.Single(persisted.Bindings).NativeSlot);
     }
@@ -220,8 +220,8 @@ public sealed class CompilerPipelineTests
     {
         using var fixture = new SyntheticTargetFixture(); var prepared = fixture.Prepare();
         var manifest = WriteSource(fixture, "public class Example {}"); manifest.AssemblyName = prepared.TargetAssemblyName.ToUpperInvariant();
-        var profilePath = Path.Combine(fixture.DirectoryPath, "prepared.json"); SourceBuilderJson.Save(profilePath, prepared);
-        var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json"); SourceBuilderJson.Save(manifestPath, manifest);
+        var profilePath = Path.Combine(fixture.DirectoryPath, "prepared.json"); BuildJson.Save(profilePath, prepared);
+        var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json"); BuildJson.Save(manifestPath, manifest);
         Assert.Contains("must differ", Assert.Throws<InvalidDataException>(() => new BuildPipeline().Build(profilePath, manifestPath, Path.Combine(fixture.DirectoryPath, "build"))).Message);
     }
 

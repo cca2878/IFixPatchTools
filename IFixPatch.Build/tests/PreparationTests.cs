@@ -32,7 +32,7 @@ public sealed class PreparationTests
         Assert.NotNull(clean.MainModule.GetType("Example.ILFixDynamicMethodWrapper"));
         Assert.NotNull(clean.MainModule.GetType("IFix.IDMAPHelper"));
         Assert.NotNull(clean.MainModule.GetType("IFix.RedirectTools.UserType"));
-        var catalog = SourceBuilderJson.Load<AssemblyCatalog>(prepared.CatalogPath);
+        var catalog = BuildJson.Load<AssemblyCatalog>(prepared.CatalogPath);
         Assert.Equal(new[] { 3, 20, 37, 54, 71 }, catalog.IdMap.Select(entry => entry.Slot));
         Assert.Equal(Enumerable.Range(0, 5).Select(index => "IFix.IDMAP" + index), catalog.IdMap.Select(entry => entry.DeclaringType));
     }
@@ -42,7 +42,7 @@ public sealed class PreparationTests
     {
         using var target = new SyntheticTargetFixture();
         var prepared = target.Prepare();
-        var catalog = SourceBuilderJson.Load<FieldCatalog>(prepared.FieldCatalogPath);
+        var catalog = BuildJson.Load<FieldCatalog>(prepared.FieldCatalogPath);
         Assert.Equal("private", catalog.Types.Single(type => type.Type == "Example.Calculator").Fields.Single(field => field.Name == "Offset").Visibility);
         using var compile = AssemblyDefinition.ReadAssembly(prepared.CompileReferenceAssemblyPath);
         Assert.True(compile.MainModule.GetType("Example.Calculator").Fields.Single(field => field.Name == "Offset").IsPublic);

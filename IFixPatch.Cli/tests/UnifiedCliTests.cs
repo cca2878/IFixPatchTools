@@ -97,4 +97,46 @@ public sealed class UnifiedCliTests
         Assert.Equal(["after"], rebuilt.InternStrings);
         Assert.Equal(2, rebuilt.Methods[1].Code[1].Operand);
     }
+
+    [Fact]
+    public async Task PatchMergeAndTargetDiffWorkEndToEndViaCli()
+    {
+        using var f = new DecompilerFixture();
+        var mapPath = Path.Combine(f.DirectoryPath, "opcodes.txt");
+        f.SaveMap(mapPath);
+
+        var left = f.Patch();
+        left.InternStrings.Add("left");
+        f.Method(left, f.Op("StackSpace", 1), f.Op("Ldstr", 0), f.Op("Pop"), f.Op("Ldc_I4", 10), f.Op("Ret", 1));
+        f.Fix(left, 0, "ReadA");
+
+        var right = f.Patch();
+        right.InternStrings.Add("right");
+        f.Method(right, f.Op("StackSpace", 1), f.Op("Ldstr", 0), f.Op("Pop"), f.Op("Ldc_I4", 20), f.Op("Ret", 1));
+        f.Fix(right, 0, "ReadB");
+
+        var leftPath = Path.Combine(f.DirectoryPath, "left.bytes");
+        var rightPath = Path.Combine(f.DirectoryPath, "right.bytes");
+        var mergedPath = Path.Combine(f.DirectoryPath, "merged.bytes");
+        PatchWriter.WriteFile(leftPath, left);
+        PatchWriter.WriteFile(rightPath, right);
+
+        var merge = await CliTestHelper.Invoke("patch", "merge", leftPath, rightPath, "--opcode-map", mapPath, "-o", mergedPath);
+        Assert.Equal(0, merge.ExitCode);
+        var merged = PatchReader.ReadFile(mergedPath);
+        Assert.Equal(2, merged.FixList.Count);
+        Assert.Equal(["left", "right"], merged.InternStrings);
+
+        // target diff via CLI
+        using var t1 = new InjectedTargetFixture();
+        using var t2 = new InjectedTargetFixture();
+        t2.Change(module => module.GetType("IFix.IDMAP0").Fields.Single(x => x.Name == "Example-Calculator-Compute0").Constant = 55);
+        var cache = Path.Combine(t1.DirectoryPath, "diff-cache");
+        var diff = await CliTestHelper.Invoke("target", "diff", t1.DirectoryPath, t2.DirectoryPath, "--cache-dir", cache, "--json");
+        Assert.Equal(0, diff.ExitCode);
+        using var doc = JsonDocument.Parse(diff.Output);
+        var slotChange = Assert.Single(doc.RootElement.GetProperty("slotChanges").EnumerateArray());
+        Assert.Equal(3, slotChange.GetProperty("leftSlot").GetInt32());
+        Assert.Equal(55, slotChange.GetProperty("rightSlot").GetInt32());
+    }
 }

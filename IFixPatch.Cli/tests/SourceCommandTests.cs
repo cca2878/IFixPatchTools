@@ -169,7 +169,7 @@ public sealed class SourceCommandTests : IClassFixture<BackendProcessFixture>
     {
         using var fixture = new PreparedProfileFixture();
         fixture.Prepared.TargetAssemblyIdentity = "";
-        SourceBuilderJson.Save(fixture.ProfilePath, fixture.Prepared);
+        BuildJson.Save(fixture.ProfilePath, fixture.Prepared);
         var result = await CliTestHelper.Invoke("patch", "verify", fixture.PatchPath, "--target", fixture.ProfilePath);
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("run prepare again", result.Error);
@@ -210,7 +210,7 @@ public sealed class SourceCommandTests : IClassFixture<BackendProcessFixture>
         Assert.Equal(new[] { "-patch", fixture.Prepared.IFixCoreAssemblyPath, fixture.Report.GraftedAssembly, "null", fixture.Report.ProcessConfig }, arguments[..5]);
         Assert.StartsWith(output + ".tmp.", arguments[5]);
         Assert.Equal(fixture.Prepared.ReferenceDirectories, arguments[6..]);
-        var generation = SourceBuilderJson.Load<GenerationReport>(output + ".generation.json");
+        var generation = BuildJson.Load<GenerationReport>(output + ".generation.json");
         Assert.Equal(Hash(expectedBytes), generation.PatchSha256);
         Assert.Equal(Hash(File.ReadAllBytes(fixture.ReportPath)), generation.BuildReportSha256);
         Assert.Equal(1, generation.Methods);
@@ -367,9 +367,9 @@ public sealed class SourceCommandTests : IClassFixture<BackendProcessFixture>
     {
         using var fixture = new PreparedProfileFixture();
         fixture.Report.HasTypeGraph = true; fixture.Save(); fixture.SaveGenerationReport();
-        var generation = SourceBuilderJson.Load<GenerationReport>(fixture.PatchPath + ".generation.json");
+        var generation = BuildJson.Load<GenerationReport>(fixture.PatchPath + ".generation.json");
         generation.Methods = 2;
-        SourceBuilderJson.Save(fixture.PatchPath + ".generation.json", generation);
+        BuildJson.Save(fixture.PatchPath + ".generation.json", generation);
         var output = Path.Combine(fixture.DirectoryPath, "explicit-report.json");
         var result = await CliTestHelper.Invoke("patch", "verify", fixture.PatchPath, "--target", fixture.ProfilePath, "--build-report", fixture.ReportPath, "-o", output);
         Assert.Equal(2, result.ExitCode);
@@ -391,7 +391,7 @@ public sealed class SourceCommandTests : IClassFixture<BackendProcessFixture>
         Assert.Equal(0, prepare.ExitCode);
         Assert.Empty(prepare.Error);
         var profile = Path.Combine(preparedDirectory, "prepared-profile.json");
-        var prepared = SourceBuilderJson.Load<PreparedProfile>(profile);
+        var prepared = BuildJson.Load<PreparedProfile>(profile);
         Assert.Equal("Example.Game", prepared.TargetAssemblyName);
         foreach (var label in new[] { "prepared:", "clean shell:", "compile reference:", "field catalog:" }) Assert.Contains(label, prepare.Output);
         Assert.True(File.Exists(prepared.CleanAssemblyPath));
@@ -410,12 +410,12 @@ public sealed class SourceCommandTests : IClassFixture<BackendProcessFixture>
         if (mode == "warn") { manifest.Limits.WarnHelperCount = 0; manifest.Limits.WarnInstructionCount = 0; }
         if (mode == "size-failure") manifest.Limits.FailEvaluationStackPercent = 0;
         var manifestPath = Path.Combine(fixture.DirectoryPath, "manifest.json");
-        SourceBuilderJson.Save(manifestPath, manifest);
+        BuildJson.Save(manifestPath, manifest);
         var output = Path.Combine(fixture.DirectoryPath, "build via CLI");
         var result = await CliTestHelper.Invoke("source", "compile", profile, manifestPath, "--output", output);
         Assert.Equal(expectedExit, result.ExitCode);
         foreach (var label in new[] { "implementation:", "grafted assembly:", "process config:", "evaluation stack:" }) Assert.Contains(label, result.Output);
-        var report = SourceBuilderJson.Load<BuildReport>(Path.Combine(output, "build-report.json"));
+        var report = BuildJson.Load<BuildReport>(Path.Combine(output, "build-report.json"));
         Assert.Equal("System.Int32 Example.Calculator::Compute()", Assert.Single(report.Bindings).Target);
         Assert.Equal(3, report.Bindings[0].NativeSlot);
         Assert.Equal(Hash(File.ReadAllBytes(sourcePath)), Assert.Single(report.Sources).Sha256);
@@ -507,7 +507,7 @@ public sealed class SourceCommandTests : IClassFixture<BackendProcessFixture>
     {
         using var fixture = new PreparedProfileFixture();
         fixture.Prepared.KnownPatchMagic = null;
-        SourceBuilderJson.Save(fixture.ProfilePath, fixture.Prepared);
+        BuildJson.Save(fixture.ProfilePath, fixture.Prepared);
         fixture.Patch.Magic = 123;
         fixture.Save();
         Assert.Equal(0, (await CliTestHelper.Invoke("patch", "verify", fixture.PatchPath, "--target", fixture.ProfilePath)).ExitCode);
