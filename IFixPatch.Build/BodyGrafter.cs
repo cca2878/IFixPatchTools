@@ -88,21 +88,42 @@ public sealed partial class BodyGrafter
         }
 
         var entries = new List<(MethodDefinition Target, MethodDefinition Implementation, PatchBinding Binding)>();
-        var seenTargets = new HashSet<string>(StringComparer.Ordinal);
+        var entryIndexByTarget = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var binding in manifest.Patches)
         {
             var target = targetModule.FindMethod(binding.Target);
-            if (!seenTargets.Add(target.FullName))
+            if (entryIndexByTarget.ContainsKey(target.FullName))
                 throw new InvalidDataException($"Duplicate patch binding target: {target.FullName}");
             var implementation = implSet.FindMethod(binding.Implementation);
             ValidateAbi(target, implementation);
+            entryIndexByTarget[target.FullName] = entries.Count;
             entries.Add((target, implementation, binding));
         }
         foreach (var attrEntry in discovered.Bindings)
         {
-            if (!seenTargets.Add(attrEntry.Target.FullName))
+            if (entryIndexByTarget.TryGetValue(attrEntry.Target.FullName, out var existingIndex))
+            {
+                var existing = entries[existingIndex];
+                if (existing.Implementation == attrEntry.Implementation)
+                {
+                    if (existing.Binding.ExpectedSlot is { } es &&
+                        attrEntry.Binding.ExpectedSlot is { } attrSlot &&
+                        es != attrSlot)
+                        throw new InvalidDataException(
+                            $"Conflicting ExpectedSlot for {attrEntry.Target.FullName}: manifest {es} vs attribute {attrSlot}.");
+                    if (existing.Binding.ExpectedSlot is null && attrEntry.Binding.ExpectedSlot is not null)
+                        entries[existingIndex] = (existing.Target, existing.Implementation, new PatchBinding
+                        {
+                            Target = existing.Binding.Target,
+                            Implementation = existing.Binding.Implementation,
+                            ExpectedSlot = attrEntry.Binding.ExpectedSlot,
+                        });
+                    continue;
+                }
                 throw new InvalidDataException($"Duplicate patch binding target: {attrEntry.Target.FullName}");
+            }
             ValidateAbi(attrEntry.Target, attrEntry.Implementation);
+            entryIndexByTarget[attrEntry.Target.FullName] = entries.Count;
             entries.Add((attrEntry.Target, attrEntry.Implementation, attrEntry.Binding));
         }
         if (entries.Count == 0)

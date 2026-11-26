@@ -36,8 +36,66 @@ public sealed class PatchTargetAttribute : Attribute
     public int ExpectedSlot { get; set; } = -1;
 
     /// <summary>
-    /// When true in a primary patch assembly, replaces a binding for the same target inherited
-    /// from a referenced patch assembly.
+    /// When true in the primary patch assembly, replaces any non-override bindings for the same target
+    /// (whether declared in the same assembly or inherited from a referenced patch assembly).
+    /// </summary>
+    public bool Override { get; set; }
+}
+
+/// <summary>
+/// Assembly-level explicit binding from a target method directly to a static implementation method
+/// without modifying the implementation's source file or adding a forwarding wrapper.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+public sealed class PatchBindAttribute : Attribute
+{
+    /// <summary>Binds target Cecil signature directly to implementation Cecil signature.</summary>
+    public PatchBindAttribute(string targetSignature, string implementationSignature)
+    {
+        TargetSignature = targetSignature;
+        ImplementationSignature = implementationSignature;
+    }
+
+    /// <summary>Binds target <c>(Type, methodName)</c> directly to implementation <c>(Type, methodName)</c>.</summary>
+    public PatchBindAttribute(
+        Type targetDeclaringType,
+        string targetMethodName,
+        Type implementationDeclaringType,
+        string implementationMethodName)
+    {
+        TargetDeclaringType = targetDeclaringType;
+        TargetMethodName = targetMethodName;
+        ImplementationDeclaringType = implementationDeclaringType;
+        ImplementationMethodName = implementationMethodName;
+    }
+
+    /// <summary>Binds target Cecil signature (e.g. indexer setter or .ctor) directly to implementation <c>(Type, methodName)</c>.</summary>
+    public PatchBindAttribute(
+        string targetSignature,
+        Type implementationDeclaringType,
+        string implementationMethodName)
+    {
+        TargetSignature = targetSignature;
+        ImplementationDeclaringType = implementationDeclaringType;
+        ImplementationMethodName = implementationMethodName;
+    }
+
+    public string? TargetSignature { get; }
+    public Type? TargetDeclaringType { get; }
+    public string? TargetMethodName { get; }
+    public string? ImplementationSignature { get; }
+    public Type? ImplementationDeclaringType { get; }
+    public string? ImplementationMethodName { get; }
+
+    /// <summary>Optional parameter types to disambiguate overloaded target methods.</summary>
+    public Type[]? ParameterTypes { get; set; }
+
+    /// <summary>Optional native IFix IDMAP slot assertion; build fails if the resolved slot differs.</summary>
+    public int ExpectedSlot { get; set; } = -1;
+
+    /// <summary>
+    /// When true, replaces any non-override bindings for the same target
+    /// (whether declared in the same assembly or inherited from a referenced patch assembly).
     /// </summary>
     public bool Override { get; set; }
 }
@@ -64,7 +122,8 @@ public sealed class PatchExtensionAttribute : Attribute
 }
 
 /// <summary>
-/// Excludes a patch target inherited from a referenced patch assembly when building a composite patch.
+/// Excludes non-override bindings for a target method (whether declared in the same assembly
+/// or inherited from a referenced patch assembly).
 /// </summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 public sealed class PatchExcludeAttribute : Attribute

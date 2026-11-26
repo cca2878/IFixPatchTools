@@ -39,10 +39,15 @@ public sealed class ProjectCompiler
 
         var targetPropsPath = TargetPropsWriter.Ensure(prepared, preparedProfilePath);
         var preparedDir = Path.GetDirectoryName(Path.GetFullPath(preparedProfilePath))!;
-        var projectBinDir = Path.Combine(Path.GetFullPath(outputDirectory), "project-bin");
+        var fullOutDir = Path.GetFullPath(outputDirectory);
+        var projectBinDir = Path.Combine(fullOutDir, "project-bin");
+        var compileInputsDir = Path.Combine(fullOutDir, "compile-inputs");
         if (Directory.Exists(projectBinDir))
             Directory.Delete(projectBinDir, recursive: true);
+        if (Directory.Exists(compileInputsDir))
+            Directory.Delete(compileInputsDir, recursive: true);
         Directory.CreateDirectory(projectBinDir);
+        Directory.CreateDirectory(compileInputsDir);
 
         var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } h ? h : "dotnet";
         var start = new ProcessStartInfo
@@ -61,6 +66,7 @@ public sealed class ProjectCompiler
         start.ArgumentList.Add("-nologo");
         start.ArgumentList.Add($"-p:IFixTargetProps={targetPropsPath}");
         start.ArgumentList.Add($"-p:IFixTargetDir={preparedDir}");
+        start.ArgumentList.Add($"-p:IFixCompileManifestDir={compileInputsDir}");
         start.ArgumentList.Add("-p:UseAppHost=false");
         start.ArgumentList.Add("-t:Build");
         start.ArgumentList.Add("-getProperty:AssemblyName");
@@ -70,7 +76,11 @@ public sealed class ProjectCompiler
         start.ArgumentList.Add("-getProperty:IFixWarnInstructionCount");
         start.ArgumentList.Add("-getProperty:IFixWarnHelperCount");
         foreach (var (key, value) in options.Properties.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-            start.ArgumentList.Add($"-p:{key}={value}");
+        {
+            if (string.IsNullOrWhiteSpace(key))
+                throw new InvalidDataException("MSBuild property name cannot be empty.");
+            start.ArgumentList.Add($"-p:{key}={EscapeMsBuildPropertyValue(value)}");
+        }
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start dotnet build.");
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
@@ -113,7 +123,7 @@ public sealed class ProjectCompiler
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        var sources = CollectSourceFiles(projectPath, primaryPath, companions, prepared);
+        var sources = CollectSourceFiles(projectPath, primaryPath, companions, compileInputsDir, prepared);
         var limits = ParseLimits(props);
         return new ProjectCompileResult(assemblyName, primaryPath, companions, sources, limits);
     }
@@ -164,13 +174,59 @@ public sealed class ProjectCompiler
         string projectPath,
         string primaryAssemblyPath,
         IReadOnlyList<string> companionPaths,
+        string compileInputsDir,
         PreparedProfile prepared)
     {
         var files = new HashSet<string>(StringComparer.Ordinal);
+        var intermediateRoots = new List<string>();
         CollectProjectGraphFiles(projectPath, files);
 
-        // Also record every real source document referenced by Portable PDB debug info across
-        // the primary and companion assemblies so PatchGenerator detects edits to any compiled file.
+        // 1. Primary source of truth: exact @(Compile) items recorded by _IFixRecordCompileInputs
+        // for every project in the build graph (captures const-only, enum-only, and assembly-attribute files
+        // that emit no PDB sequence points).
+        if (Directory.Exists(compileInputsDir))
+        {
+            foreach (var manifestFile in Directory.EnumerateFiles(compileInputsDir, "*.inputs.txt").Order(StringComparer.Ordinal))
+            {
+                string? projectIntermediate = null;
+                var compilePaths = new List<string>();
+                foreach (var rawLine in File.ReadLines(manifestFile))
+                {
+                    var line = rawLine.Trim();
+                    if (line.Length == 0) continue;
+                    if (line.StartsWith("PROJECT|", StringComparison.Ordinal))
+                    {
+                        var p = line["PROJECT|".Length..];
+                        if (File.Exists(p)) files.Add(Path.GetFullPath(p));
+                    }
+                    else if (line.StartsWith("INTERMEDIATE|", StringComparison.Ordinal))
+                    {
+                        var dir = line["INTERMEDIATE|".Length..];
+                        if (!string.IsNullOrWhiteSpace(dir))
+                        {
+                            projectIntermediate = NormalizeDirectoryPrefix(dir);
+                            intermediateRoots.Add(projectIntermediate);
+                        }
+                    }
+                    else if (line.StartsWith("COMPILE|", StringComparison.Ordinal))
+                    {
+                        compilePaths.Add(line["COMPILE|".Length..]);
+                    }
+                }
+
+                foreach (var compilePath in compilePaths)
+                {
+                    if (!File.Exists(compilePath)) continue;
+                    var full = Path.GetFullPath(compilePath);
+                    if (projectIntermediate is not null &&
+                        full.StartsWith(projectIntermediate, StringComparison.Ordinal))
+                        continue;
+                    files.Add(full);
+                }
+            }
+        }
+
+        // 2. Fallback union with Portable PDB sequence-point documents (excluding obj/ intermediates).
         using var implSet = CecilModel.ReadImplementationAssemblies(
             primaryAssemblyPath,
             companionPaths,
@@ -186,13 +242,22 @@ public sealed class ProjectCompiler
                     foreach (var sp in method.DebugInformation.SequencePoints)
                     {
                         var url = sp.Document?.Url;
-                        if (!string.IsNullOrWhiteSpace(url) && File.Exists(url))
-                            files.Add(Path.GetFullPath(url));
+                        if (string.IsNullOrWhiteSpace(url) || !File.Exists(url)) continue;
+                        var full = Path.GetFullPath(url);
+                        if (intermediateRoots.Any(root => full.StartsWith(root, StringComparison.Ordinal)))
+                            continue;
+                        files.Add(full);
                     }
                 }
             }
         }
         return files.Order(StringComparer.Ordinal).ToList();
+    }
+
+    private static string NormalizeDirectoryPrefix(string dir)
+    {
+        var full = Path.GetFullPath(dir);
+        return full.EndsWith(Path.DirectorySeparatorChar) ? full : full + Path.DirectorySeparatorChar;
     }
 
     private static void CollectProjectGraphFiles(string projectPath, HashSet<string> files)
@@ -216,9 +281,14 @@ public sealed class ProjectCompiler
         }
         catch
         {
-            // Non-fatal: PDB documents still capture compiled source files.
+            // Non-fatal: MSBuild compile-inputs manifests and PDB documents still capture compiled source files.
         }
     }
+
+    private static string EscapeMsBuildPropertyValue(string value) =>
+        value.Replace("%", "%25", StringComparison.Ordinal)
+             .Replace(";", "%3B", StringComparison.Ordinal)
+             .Replace("\"", "%22", StringComparison.Ordinal);
 
     private static bool IsManagedAssembly(string path)
     {

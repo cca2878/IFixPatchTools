@@ -24,8 +24,8 @@ IFixPatchTools 的唯一命令行封装（`ToolCommandName = ifixpatch`），按
 
 ## `source` — C# 源码正向构建
 
-- `ifixpatch source pack <target> <project.csproj|patch.json> -o <out.bytes> [--work-dir DIR] [--injectfix FILE] [--injectfix-root DIR] [--project FILE] [--metadata-dir DIR]...`
-- `ifixpatch source compile <target> <project.csproj|patch.json> -o <dir> [--cache-dir DIR]`
+- `ifixpatch source pack <target> <project.csproj|patch.json> -o <out.bytes> [--work-dir DIR] [--injectfix FILE] [--injectfix-root DIR] [--project FILE] [--metadata-dir DIR]... [-p KEY=VALUE]...`
+- `ifixpatch source compile <target> <project.csproj|patch.json> -o <dir> [--cache-dir DIR] [-p KEY=VALUE]...`
 - `ifixpatch source generate <target> <build-report> -o <out.bytes> [--injectfix FILE] [--injectfix-root DIR] [--project FILE] [--cache-dir DIR]`
 - `ifixpatch source scaffold <target> --signature <cecil-sig> [--namespace NS] [--class CLS] [--name METHOD] [--cache-dir DIR]`
 - `ifixpatch source diff <left-report> <right-report> [--json] [-o FILE]`

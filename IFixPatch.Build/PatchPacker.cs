@@ -14,6 +14,7 @@ public sealed class PackOptions
     public string? AdapterProjectPath { get; set; }
     public IReadOnlyList<string> ExtraMetadataDirectories { get; set; } = [];
     public TargetResolveOptions? TargetOptions { get; set; }
+    public ProjectBuildOptions? ProjectOptions { get; set; }
 }
 
 public sealed class PackResult
@@ -115,7 +116,7 @@ public static class PatchPacker
 
         // 3. Compile & graft
         var buildDir = Path.Combine(work, "build");
-        var buildReport = new BuildPipeline().Build(preparedPath, manifestPath, buildDir);
+        var buildReport = new BuildPipeline().Build(preparedPath, manifestPath, buildDir, options.ProjectOptions);
         var buildReportPath = Path.Combine(buildDir, "build-report.json");
         if (buildReport.Diagnostics.Any(d => d.Severity == "fail"))
         {

@@ -31,6 +31,32 @@ public sealed class ManifestTests
         Assert.Throws<NotSupportedException>(() => PathAndHash.ResolveSources(Path.Combine(directory.DirectoryPath, "patch.json"), [pattern]));
     }
 
+    [Fact]
+    public void ResolvesRootedAbsoluteWildcardPatternsAndExclusionsWithoutRebasingToManifestDir()
+    {
+        using var manifestDir = new ManifestDirectoryFixture();
+        using var externalDir = new ManifestDirectoryFixture();
+        var srcDir = Directory.CreateDirectory(Path.Combine(externalDir.DirectoryPath, "src")).FullName;
+        var nestedDir = Directory.CreateDirectory(Path.Combine(srcDir, "sub")).FullName;
+        var aPath = Path.Combine(srcDir, "A.cs");
+        var skipPath = Path.Combine(srcDir, "SkipMe.cs");
+        var subPath = Path.Combine(nestedDir, "B.cs");
+        File.WriteAllText(aPath, "// A");
+        File.WriteAllText(skipPath, "// Skip");
+        File.WriteAllText(subPath, "// B");
+
+        var manifestPath = Path.Combine(manifestDir.DirectoryPath, "patch.json");
+        var flatPattern = Path.Combine(srcDir, "*.cs");
+        var recursivePattern = Path.Combine(srcDir, "**", "*.cs");
+        var excludePattern = Path.Combine(srcDir, "Skip*.cs");
+
+        var flat = PathAndHash.ResolveSources(manifestPath, [flatPattern], [excludePattern]);
+        Assert.Equal([Path.GetFullPath(aPath)], flat);
+
+        var recursive = PathAndHash.ResolveSources(manifestPath, [recursivePattern], [excludePattern]);
+        Assert.Equal([Path.GetFullPath(aPath), Path.GetFullPath(subPath)], recursive);
+    }
+
     private sealed class ManifestDirectoryFixture : IDisposable
     {
         public string DirectoryPath { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ifix-manifest-unit-" + Guid.NewGuid().ToString("N"));

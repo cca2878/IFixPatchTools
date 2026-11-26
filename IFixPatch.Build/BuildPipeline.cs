@@ -2,10 +2,19 @@ namespace IFixPatch.Build;
 
 public sealed class BuildPipeline
 {
-    public BuildReport Build(string preparedProfilePath, string manifestOrProjectPath, string outputDirectory)
+    public BuildReport Build(string preparedProfilePath, string manifestOrProjectPath, string outputDirectory) =>
+        Build(preparedProfilePath, manifestOrProjectPath, outputDirectory, projectOptions: null);
+
+    public BuildReport Build(
+        string preparedProfilePath,
+        string manifestOrProjectPath,
+        string outputDirectory,
+        ProjectBuildOptions? projectOptions)
     {
         if (manifestOrProjectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-            return BuildProject(preparedProfilePath, manifestOrProjectPath, outputDirectory);
+            return BuildProject(preparedProfilePath, manifestOrProjectPath, outputDirectory, projectOptions);
+        if (projectOptions is { Properties.Count: > 0 })
+            throw new InvalidDataException("MSBuild properties (-p/--property) are only supported when building a .csproj project.");
 
         preparedProfilePath = Path.GetFullPath(preparedProfilePath);
         manifestOrProjectPath = Path.GetFullPath(manifestOrProjectPath);

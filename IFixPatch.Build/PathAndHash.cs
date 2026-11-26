@@ -144,7 +144,9 @@ public static class PathAndHash
 
     private static List<string> Expand(string ownerFile, string root, string pattern, bool allowMissingDirectory = false)
     {
-        var segments = pattern.Replace('\\', '/').Split('/');
+        var normalized = pattern.Replace('\\', '/');
+        var isRooted = Path.IsPathRooted(pattern);
+        var segments = normalized.Split('/');
         var filePattern = segments[^1];
         if (filePattern.Length == 0)
             throw new InvalidDataException(
@@ -170,7 +172,20 @@ public static class PathAndHash
         }
 
         var literalDirectories = recursive ? directories[..^1] : directories;
-        var baseDirectory = Path.GetFullPath(Path.Combine([root, .. literalDirectories]));
+        string baseDirectory;
+        if (isRooted)
+        {
+            var joined = string.Join('/', literalDirectories);
+            if (joined.Length == 0 && normalized.StartsWith('/'))
+                joined = "/";
+            else if (joined.EndsWith(':'))
+                joined += "/";
+            baseDirectory = Path.GetFullPath(joined);
+        }
+        else
+        {
+            baseDirectory = Path.GetFullPath(Path.Combine([root, .. literalDirectories]));
+        }
         if (!Directory.Exists(baseDirectory))
         {
             if (allowMissingDirectory) return [];

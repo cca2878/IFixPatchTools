@@ -30,10 +30,11 @@ internal static class SourceCommands
         var metaDirsOpt = new Option<string[]>("--metadata-dir", "Additional DummyDll metadata directory to audit during verify (repeatable)") { AllowMultipleArgumentsPerToken = false };
         var assemblyOpt = new Option<string?>("--assembly", "Target injected assembly name when DummyDll contains multiple");
         var knownPatchOpt = new Option<string?>("--known-patch", "Optional official patch.bytes for magic/identity verification");
+        var propOpt = new Option<string[]>(["-p", "--property"], "MSBuild property for .csproj builds in KEY=VALUE form (repeatable)") { AllowMultipleArgumentsPerToken = false };
 
         var cmd = new Command("pack", "Run prepare -> adapter -> compile -> generate -> verify with incremental caching")
         {
-            targetArg, manifestArg, outputOpt, workOpt, injectFixOpt, rootOpt, projectOpt, metaDirsOpt, assemblyOpt, knownPatchOpt,
+            targetArg, manifestArg, outputOpt, workOpt, injectFixOpt, rootOpt, projectOpt, metaDirsOpt, assemblyOpt, knownPatchOpt, propOpt,
         };
         cmd.SetHandler(async (context) =>
         {
@@ -47,6 +48,7 @@ internal static class SourceCommands
             var metaDirs = context.ParseResult.GetValueForOption(metaDirsOpt) ?? [];
             var assembly = context.ParseResult.GetValueForOption(assemblyOpt);
             var knownPatch = context.ParseResult.GetValueForOption(knownPatchOpt);
+            var rawProps = context.ParseResult.GetValueForOption(propOpt) ?? [];
 
             setExit(await CliProgram.GuardAsync(async () =>
             {
@@ -65,6 +67,7 @@ internal static class SourceCommands
                         AssemblyName = assembly,
                         KnownPatchPath = knownPatch,
                     },
+                    ProjectOptions = ParseProjectOptions(rawProps),
                 });
 
                 Console.WriteLine(result.PreparedFromCache
@@ -101,12 +104,13 @@ internal static class SourceCommands
         var cacheDirOpt = new Option<string?>("--cache-dir", "Cache directory for auto-prepared target metadata");
         var assemblyOpt = new Option<string?>("--assembly", "Target injected assembly name when DummyDll contains multiple");
         var knownPatchOpt = new Option<string?>("--known-patch", "Optional official patch.bytes for magic/identity verification");
+        var propOpt = new Option<string[]>(["-p", "--property"], "MSBuild property for .csproj builds in KEY=VALUE form (repeatable)") { AllowMultipleArgumentsPerToken = false };
 
         var cmd = new Command("compile", "Compile C# patch sources, graft IL bodies, and run VM/size diagnostics")
         {
-            targetArg, manifestArg, outputOpt, cacheDirOpt, assemblyOpt, knownPatchOpt,
+            targetArg, manifestArg, outputOpt, cacheDirOpt, assemblyOpt, knownPatchOpt, propOpt,
         };
-        cmd.SetHandler((string target, string manifest, string output, string? cacheDir, string? assembly, string? knownPatch) =>
+        cmd.SetHandler((string target, string manifest, string output, string? cacheDir, string? assembly, string? knownPatch, string[] rawProps) =>
             setExit(CliProgram.Guard(() =>
             {
                 var resolved = TargetResolver.ResolvePrepared(target, new TargetResolveOptions
@@ -115,14 +119,36 @@ internal static class SourceCommands
                     AssemblyName = assembly,
                     KnownPatchPath = knownPatch,
                 });
-                var report = new BuildPipeline().Build(resolved.PreparedProfilePath, manifest, output);
+                var report = new BuildPipeline().Build(
+                    resolved.PreparedProfilePath,
+                    manifest,
+                    output,
+                    ParseProjectOptions(rawProps));
                 PrintBuildReport(report);
                 var failed = report.Diagnostics.Count(d => d.Severity == "fail");
                 if (failed == 0) return 0;
                 Console.Error.WriteLine($"error: {failed} build check(s) failed; generate will refuse this build report.");
                 return 2;
-            })), targetArg, manifestArg, outputOpt, cacheDirOpt, assemblyOpt, knownPatchOpt);
+            })), targetArg, manifestArg, outputOpt, cacheDirOpt, assemblyOpt, knownPatchOpt, propOpt);
         return cmd;
+    }
+
+    private static ProjectBuildOptions? ParseProjectOptions(string[] rawProperties)
+    {
+        if (rawProperties.Length == 0)
+            return null;
+        var props = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in rawProperties)
+        {
+            var eq = entry.IndexOf('=');
+            if (eq <= 0)
+                throw new InvalidDataException($"Invalid --property value '{entry}'; expected KEY=VALUE.");
+            var key = entry[..eq].Trim();
+            if (key.Length == 0)
+                throw new InvalidDataException($"Invalid --property value '{entry}'; property name cannot be empty.");
+            props[key] = entry[(eq + 1)..];
+        }
+        return new ProjectBuildOptions { Properties = props };
     }
 
     private static Command BuildGenerate(Action<int> setExit)

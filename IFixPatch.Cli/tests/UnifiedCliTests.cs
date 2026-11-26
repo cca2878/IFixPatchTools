@@ -153,6 +153,9 @@ public sealed class UnifiedCliTests
         File.WriteAllText(csproj, """
             <Project Sdk="Microsoft.NET.Sdk">
               <Import Project="$(IFixTargetProps)" Condition="'$(IFixTargetProps)' != ''" />
+              <ItemGroup>
+                <IFixConstant Include="CliPatch.Hook.BuildId" Value="$(CaptureBuildId)" />
+              </ItemGroup>
             </Project>
             """);
         File.WriteAllText(Path.Combine(projDir, "Hook.cs"), """
@@ -160,19 +163,28 @@ public sealed class UnifiedCliTests
 
             namespace CliPatch;
 
-            public static class Hook
+            public static partial class Hook
             {
                 [PatchTarget(typeof(Example.Calculator), nameof(Example.Calculator.Compute), ExpectedSlot = 3)]
-                public static int ComputeHook() => 1234;
+                public static int ComputeHook() => BuildId.Length;
             }
             """);
         var outDir = Path.Combine(fixture.DirectoryPath, "cli-compile-out");
-        var result = await CliTestHelper.Invoke("source", "compile", fixture.DirectoryPath, csproj, "-o", outDir, "--cache-dir", cacheDir);
+        var result = await CliTestHelper.Invoke(
+            "source", "compile", fixture.DirectoryPath, csproj, "-o", outDir, "--cache-dir", cacheDir, "-p", "CaptureBuildId=deadbeef");
         Assert.True(result.ExitCode == 0, result.Output + result.Error);
         Assert.True(File.Exists(Path.Combine(outDir, "build-report.json")));
         using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "build-report.json")));
         var binding = Assert.Single(report.RootElement.GetProperty("bindings").EnumerateArray());
         Assert.Equal("System.Int32 Example.Calculator::Compute()", binding.GetProperty("target").GetString());
         Assert.Equal(3, binding.GetProperty("nativeSlot").GetInt32());
+
+        // Passing -p on a patch.json manifest is rejected clearly.
+        var badManifest = Path.Combine(fixture.DirectoryPath, "dummy.json");
+        File.WriteAllText(badManifest, "{}");
+        var badProp = await CliTestHelper.Invoke(
+            "source", "compile", fixture.DirectoryPath, badManifest, "-o", Path.Combine(fixture.DirectoryPath, "bad-out"), "--cache-dir", cacheDir, "-p", "Foo=Bar");
+        Assert.NotEqual(0, badProp.ExitCode);
+        Assert.Contains("--property", badProp.Error);
     }
 }

@@ -8,7 +8,7 @@
 
 | 项目 | 类型 | 用途 |
 | --- | --- | --- |
-| `IFixPatch.Annotations` | 纯标注库 (`net471`) | 编译期补丁绑定特性（`[PatchTarget]`、`[PatchExtension]`、`[assembly: PatchExclude]`），嫁接后零运行时残留 |
+| `IFixPatch.Annotations` | 纯标注库 (`net471`) | 编译期补丁绑定特性（`[PatchTarget]`、`[assembly: PatchBind]`、`[PatchExtension]`、`[assembly: PatchExclude]`），嫁接后零运行时残留 |
 | `IFixPatch.Core` | 纯库 | 补丁二进制读写、元数据解析、`PatchVerifier`、`PatchHazardCheck`、`PatchMetadataAudit`、`PatchDiff`、`PatchMerger`、`PatchDocument`（`.ir.json`）与 `PatchTextAssembly`（`.il`） |
 | `IFixPatch.Decompile` | 纯库 | VM→CIL 转译与 C# 反编译（`ILTranspiler`、`PatchDecompiler`） |
 | `IFixPatch.Build` | 纯库 | 宿主 `DummyDll` 自动发现与缓存（`TargetResolver`）、`IFixTarget.props` 目标引用、标准 `.csproj` + `<ProjectReference>` 多程序集嫁接、跨版本 `TargetDiff`、泛型静态 Helper 单态化与增量打包（`PatchPacker`） |
