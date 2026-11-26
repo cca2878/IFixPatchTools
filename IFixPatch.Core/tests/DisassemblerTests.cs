@@ -51,10 +51,10 @@ public sealed class DisassemblerTests
 
         var text = new Disassembler(patch, Map()).Format(method);
 
-        Assert.Contains("locals=3, maxStack=7", text);
+        Assert.Contains("locals=3 maxStack=7", text);
         Assert.Contains("\"a\\\\b\\\"c\\r\\nd\"", text);
         Assert.Contains("str#9", text);
-        Assert.Contains("= 1.5", text);
+        Assert.Contains("1.5f", text);
         Assert.Contains("Example.Owner.Count (new)", text);
         Assert.Contains("System.Int32", text);
         Assert.DoesNotContain("mscorlib", text);
@@ -83,10 +83,10 @@ public sealed class DisassemblerTests
 
         var text = disassembler.Format(method);
 
-        Assert.Contains("argc=2, extern#0 = Example.Owner::Read<System.Int32>(System.Int32, !!0, T)", text);
-        Assert.Contains("argc=1, extern#9 = <externMethod#9>", text);
-        Assert.Contains("argc=3, method#7", text);
-        Assert.Contains("argc=4, vtable[6]", text);
+        Assert.Contains("extern#0 argc=2   ; Example.Owner::Read<System.Int32>(System.Int32, !!0, T)", text);
+        Assert.Contains("extern#9 argc=1   ; <externMethod#9>", text);
+        Assert.Contains("method#7 argc=3", text);
+        Assert.Contains("vtable[6] argc=4", text);
         Assert.Equal("<externMethod#-1>", disassembler.FormatExtern(-1));
     }
 
@@ -99,7 +99,7 @@ public sealed class DisassemblerTests
     {
         var method = new IFixMethod { Code = [Op("Call", (count << 16) | 7)] };
         var text = new Disassembler(new PatchFile(), Map()).Format(method);
-        Assert.Contains($"argc={count}, method#7", text);
+        Assert.Contains($"method#7 argc={count}", text);
     }
 
     [Theory]
@@ -191,8 +191,8 @@ public sealed class DisassemblerTests
 
         var text = new Disassembler(new PatchFile(), Map()).Format(method);
 
-        Assert.Contains("Br                  L0003\n", text);
-        Assert.Contains("Leave               L0003   ; abs", text);
+        Assert.Contains("Br             L0003\n", text);
+        Assert.Contains("Leave          L0003   ; abs", text);
         Assert.Contains("L0003:", text);
     }
 

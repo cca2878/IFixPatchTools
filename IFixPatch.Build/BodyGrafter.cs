@@ -29,9 +29,19 @@ public sealed partial class BodyGrafter
         PatchManifest manifest,
         string implementationAssemblyPath,
         string outputAssemblyPath,
+        string processConfigPath) =>
+        Graft(prepared, manifest, implementationAssemblyPath, [], outputAssemblyPath, processConfigPath);
+
+    public List<GraftBindingReport> Graft(
+        PreparedProfile prepared,
+        PatchManifest manifest,
+        string implementationAssemblyPath,
+        IReadOnlyList<string> companionAssemblyPaths,
+        string outputAssemblyPath,
         string processConfigPath)
     {
-        if (manifest.Patches.Count == 0)
+        if (manifest.Patches.Count == 0 &&
+            (string.IsNullOrWhiteSpace(prepared.CleanAssemblyPath) || !File.Exists(implementationAssemblyPath)))
             throw new InvalidDataException("Patch manifest has no patch bindings.");
 
         outputAssemblyPath = Path.GetFullPath(outputAssemblyPath);
@@ -42,22 +52,41 @@ public sealed partial class BodyGrafter
         using var targetAssembly = CecilModel.ReadAssembly(prepared.CleanAssemblyPath, prepared.ReferenceDirectories);
         // 带 portable pdb 读，只为让 graft 失败能报出 PatchImpl.cs:123 这样的源码位置；
         // 符号缺失会自动降级，不影响 graft 结果。
-        using var implementationAssembly = CecilModel.ReadAssembly(
+        using var implSet = CecilModel.ReadImplementationAssemblies(
             implementationAssemblyPath,
-            prepared.ReferenceDirectories.Prepend(Path.GetDirectoryName(prepared.CompileReferenceAssemblyPath)!)
-                .Append(Path.GetDirectoryName(implementationAssemblyPath)!),
+            companionAssemblyPaths,
+            prepared.ReferenceDirectories.Prepend(Path.GetDirectoryName(prepared.CompileReferenceAssemblyPath)!),
             readSymbols: true);
+        foreach (var owned in implSet.All)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(owned.Name.Name, prepared.TargetAssemblyName))
+                throw new InvalidDataException("Implementation assembly name must differ from the target assembly name: " + owned.Name.Name);
+        }
+
         var catalog = BuildJson.Load<AssemblyCatalog>(prepared.CatalogPath);
         var idMap = catalog.IdMap.ToDictionary(entry => entry.Field, StringComparer.Ordinal);
         var layout = InjectionLayout.Load(prepared);
 
         var targetModule = targetAssembly.MainModule;
-        var implementationModule = implementationAssembly.MainModule;
-        FrameworkTypeRelocations.ForTarget(implementationModule, targetModule);
-        RvaArrayLowering.LowerModule(implementationModule);
-        var mapper = new ReferenceMapper(targetModule, implementationModule, _locator, layout.BaseProxyMethods);
+        foreach (var mod in implSet.Modules)
+        {
+            FrameworkTypeRelocations.ForTarget(mod, targetModule);
+            RvaArrayLowering.LowerModule(mod);
+        }
 
-        // 先解析出全部入口对，再发现 helper：MapMethod 重绑时需要 helper 映射已经建好。
+        var mapper = new ReferenceMapper(targetModule, implSet.OwnedAssemblyNames, _locator, layout.BaseProxyMethods);
+
+        // 先合并特性发现和 manifest 显式绑定，再解析入口与发现 helper。
+        var discovered = PatchAnnotationReader.Discover(implSet, targetModule);
+        var effectiveTypeBindings = new Dictionary<string, string>(manifest.TypeBindings, StringComparer.Ordinal);
+        foreach (var (implType, targetType) in discovered.TypeBindings)
+        {
+            if (effectiveTypeBindings.TryGetValue(implType, out var existing) && existing != targetType)
+                throw new InvalidDataException(
+                    $"Conflicting type binding for {implType}: manifest '{existing}' vs [PatchExtension] '{targetType}'.");
+            effectiveTypeBindings[implType] = targetType;
+        }
+
         var entries = new List<(MethodDefinition Target, MethodDefinition Implementation, PatchBinding Binding)>();
         var seenTargets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var binding in manifest.Patches)
@@ -65,16 +94,25 @@ public sealed partial class BodyGrafter
             var target = targetModule.FindMethod(binding.Target);
             if (!seenTargets.Add(target.FullName))
                 throw new InvalidDataException($"Duplicate patch binding target: {target.FullName}");
-            var implementation = implementationModule.FindMethod(binding.Implementation);
+            var implementation = implSet.FindMethod(binding.Implementation);
             ValidateAbi(target, implementation);
             entries.Add((target, implementation, binding));
         }
+        foreach (var attrEntry in discovered.Bindings)
+        {
+            if (!seenTargets.Add(attrEntry.Target.FullName))
+                throw new InvalidDataException($"Duplicate patch binding target: {attrEntry.Target.FullName}");
+            ValidateAbi(attrEntry.Target, attrEntry.Implementation);
+            entries.Add((attrEntry.Target, attrEntry.Implementation, attrEntry.Binding));
+        }
+        if (entries.Count == 0)
+            throw new InvalidDataException("Patch manifest has no patch bindings.");
 
         var entryPairs = entries.Select(entry => (entry.Target, entry.Implementation)).ToList();
         GenericHelperMonomorphizer.Monomorphize(
-            implementationModule,
+            implSet.Modules,
             entries.Select(entry => entry.Implementation),
-            manifest.TypeBindings);
+            effectiveTypeBindings);
 
         var entrySet = entries.Select(entry => entry.Implementation).ToHashSet();
         var helperMethods = new List<MethodDefinition>();
@@ -85,10 +123,10 @@ public sealed partial class BodyGrafter
         NewTypes = [];
         AddedFields = [];
         AddedProperties = [];
-        HasTypeGraph = NeedsGraph(entries.Select(entry => entry.Implementation), implementationModule) || manifest.TypeBindings.Count != 0;
+        HasTypeGraph = NeedsGraph(entries.Select(entry => entry.Implementation), implSet.OwnedAssemblyNames) || effectiveTypeBindings.Count != 0;
         if (HasTypeGraph)
         {
-            graph = new ImplementationGraph(this, mapper, prepared, manifest, implementationModule, targetModule, entryPairs);
+            graph = new ImplementationGraph(this, mapper, prepared, effectiveTypeBindings, implSet, targetModule, entryPairs);
             graph.Build();
             helperOrder = graph.Methods.Keys.Where(method => !entrySet.Contains(method) && method.HasBody).ToList();
             helperMethods.AddRange(helperOrder.Select(method => graph.Methods[method]));
@@ -113,7 +151,7 @@ public sealed partial class BodyGrafter
         }
         else
         {
-            helperOrder = DiscoverHelpers(entries.Select(entry => entry.Implementation), entrySet, implementationModule, out calls);
+            helperOrder = DiscoverHelpers(entries.Select(entry => entry.Implementation), entrySet, implSet.OwnedAssemblyNames, out calls);
             if (helperOrder.Count != 0)
             {
                 var host = CreateHelperHost(targetModule, manifest.AssemblyName);
@@ -121,7 +159,7 @@ public sealed partial class BodyGrafter
                 foreach (var helper in helperOrder)
                 {
                     _locator.Enter(helper);
-                    var name = UniqueHelperName(helper, usedNames);
+                    var name = UniqueHelperName(helper, implSet.Primary.MainModule, usedNames);
                     var grafted = new MethodDefinition(
                         name,
                         MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
@@ -348,10 +386,9 @@ public sealed partial class BodyGrafter
     private List<MethodDefinition> DiscoverHelpers(
         IEnumerable<MethodDefinition> entries,
         IReadOnlySet<MethodDefinition> entrySet,
-        ModuleDefinition implementationModule,
+        IReadOnlySet<string> ownedAssemblyNames,
         out Dictionary<MethodDefinition, List<MethodDefinition>> calls)
     {
-        var implementationAssemblyName = implementationModule.Assembly.Name.Name;
         var discovered = new List<MethodDefinition>();
         var seen = new HashSet<MethodDefinition>();
         // 调用边要记全，不能只记首次发现的那条：规模检查要沿调用图求最深链，
@@ -369,7 +406,8 @@ public sealed partial class BodyGrafter
                 _locator.At(instruction);
                 if (instruction.Operand is not MethodReference reference)
                     continue;
-                if (AssemblyNameOf(reference.DeclaringType.Scope) != implementationAssemblyName)
+                if (AssemblyNameOf(reference.DeclaringType.Scope) is not { } scopeName ||
+                    !ownedAssemblyNames.Contains(scopeName))
                     continue;
 
                 if (reference.Resolve() is not { } callee)
@@ -427,9 +465,12 @@ public sealed partial class BodyGrafter
         return host;
     }
 
-    private static string UniqueHelperName(MethodDefinition helper, HashSet<string> used)
+    private static string UniqueHelperName(MethodDefinition helper, ModuleDefinition primaryModule, HashSet<string> used)
     {
-        var baseName = Sanitize(helper.DeclaringType.FullName) + "__" + Sanitize(helper.Name);
+        var prefix = helper.Module == primaryModule
+            ? ""
+            : Sanitize(helper.Module.Assembly.Name.Name) + "__";
+        var baseName = prefix + Sanitize(helper.DeclaringType.FullName) + "__" + Sanitize(helper.Name);
         var name = baseName;
         var index = 1;
         while (!used.Add(name))
@@ -504,6 +545,9 @@ public sealed partial class BodyGrafter
         $"{(parameter.IsOut ? "out " : parameter.IsIn ? "in " : "")}{parameter.ParameterType.FullName}";
 
     private static bool SameType(TypeReference left, TypeReference right) =>
+        ReferenceMapper.SameSignatureType(left, right);
+
+    internal static bool SameSignatureType(TypeReference left, TypeReference right) =>
         ReferenceMapper.SameSignatureType(left, right);
 
     private void CloneBody(
@@ -644,12 +688,12 @@ public sealed partial class BodyGrafter
 
     private sealed class ReferenceMapper(
         ModuleDefinition targetModule,
-        ModuleDefinition implementationModule,
+        IReadOnlySet<string> ownedAssemblyNames,
         SourceLocator locator,
         IReadOnlyCollection<string>? baseProxyMethods = null)
     {
         private readonly string _targetAssemblyName = targetModule.Assembly.Name.Name;
-        private readonly string _implementationAssemblyName = implementationModule.Assembly.Name.Name;
+        private readonly IReadOnlySet<string> _ownedAssemblyNames = ownedAssemblyNames;
         private readonly Dictionary<MethodDefinition, MethodDefinition> _helpers = new();
         private readonly HashSet<string> _baseProxies = baseProxyMethods is null
             ? new(StringComparer.Ordinal)
@@ -711,7 +755,7 @@ public sealed partial class BodyGrafter
             var assemblyName = AssemblyName(type.Scope);
             if (assemblyName == _targetAssemblyName)
                 return FindTargetType(type);
-            if (assemblyName == _implementationAssemblyName)
+            if (assemblyName is not null && _ownedAssemblyNames.Contains(assemblyName))
                 return type.Resolve() is { } owned && OwnedTypes.TryGetValue(owned, out var grafted) ? grafted
                     : throw new NotSupportedException(locator.Decorate($"Implementation-owned type was not discovered: {type.FullName}"));
             return targetModule.ImportReference(type);
@@ -745,7 +789,7 @@ public sealed partial class BodyGrafter
             }
 
             var assemblyName = AssemblyName(method.DeclaringType.Scope);
-            if (assemblyName == _implementationAssemblyName)
+            if (assemblyName is not null && _ownedAssemblyNames.Contains(assemblyName))
             {
                 // 实现程序集自有方法改绑到 grafted helper；它会经由 process_cfg 的
                 // new methods 段被 InjectFix 翻译成补丁内部方法（CallType.Internal）。
@@ -903,7 +947,7 @@ public sealed partial class BodyGrafter
         public FieldReference MapField(FieldReference field)
         {
             var assemblyName = AssemblyName(field.DeclaringType.Scope);
-            if (assemblyName == _implementationAssemblyName)
+            if (assemblyName is not null && _ownedAssemblyNames.Contains(assemblyName))
                 return field.Resolve() is { } owned && OwnedFields.TryGetValue(owned, out var grafted) ? grafted
                     : throw new NotSupportedException(locator.Decorate($"Implementation-owned field was not discovered: {field.FullName}"));
             if (assemblyName != _targetAssemblyName)

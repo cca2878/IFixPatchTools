@@ -21,7 +21,7 @@ internal static class SourceCommands
     private static Command BuildPack(Action<int> setExit)
     {
         var targetArg = new Argument<string>("target", "DummyDll directory, target/profile JSON, or prepared-profile.json");
-        var manifestArg = new Argument<string>("manifest", "Path to patch.json manifest");
+        var manifestArg = new Argument<string>("source", "Path to C# patch project (*.csproj) or patch.json manifest");
         var outputOpt = new Option<string>(["-o", "--output"], "Output path for patch.bytes") { IsRequired = true };
         var workOpt = new Option<string?>("--work-dir", "Working directory for cached prepare/adapter/build outputs");
         var injectFixOpt = new Option<string?>("--injectfix", "Path to prebuilt IFix.dll adapter");
@@ -96,7 +96,7 @@ internal static class SourceCommands
     private static Command BuildCompile(Action<int> setExit)
     {
         var targetArg = new Argument<string>("target", "DummyDll directory, target/profile JSON, or prepared-profile.json");
-        var manifestArg = new Argument<string>("manifest", "Path to patch.json manifest");
+        var manifestArg = new Argument<string>("source", "Path to C# patch project (*.csproj) or patch.json manifest");
         var outputOpt = new Option<string>(["-o", "--output"], "Output directory for compile/graft artifacts") { IsRequired = true };
         var cacheDirOpt = new Option<string?>("--cache-dir", "Cache directory for auto-prepared target metadata");
         var assemblyOpt = new Option<string?>("--assembly", "Target injected assembly name when DummyDll contains multiple");

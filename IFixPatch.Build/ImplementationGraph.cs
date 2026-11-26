@@ -5,10 +5,10 @@ namespace IFixPatch.Build;
 
 public sealed partial class BodyGrafter
 {
-    private static bool NeedsGraph(IEnumerable<MethodDefinition> roots, ModuleDefinition module)
+    private static bool NeedsGraph(IEnumerable<MethodDefinition> roots, IReadOnlySet<string> ownedAssemblyNames)
     {
         var seen = new HashSet<MethodDefinition>(); var queue = new Queue<MethodDefinition>(roots);
-        bool Owned(TypeReference type) => AssemblyNameOf(type.GetElementType().Scope) == module.Assembly.Name.Name;
+        bool Owned(TypeReference type) => AssemblyNameOf(type.GetElementType().Scope) is { } name && ownedAssemblyNames.Contains(name);
         while (queue.TryDequeue(out var method))
         {
             if (!seen.Add(method) || !method.HasBody) continue;
@@ -24,8 +24,9 @@ public sealed partial class BodyGrafter
     }
 
     private sealed class ImplementationGraph(
-        BodyGrafter grafter, ReferenceMapper mapper, PreparedProfile prepared, PatchManifest manifest,
-        ModuleDefinition source, ModuleDefinition target,
+        BodyGrafter grafter, ReferenceMapper mapper, PreparedProfile prepared,
+        IReadOnlyDictionary<string, string> typeBindings,
+        CecilModel.ImplementationAssemblySet source, ModuleDefinition target,
         List<(MethodDefinition Target, MethodDefinition Implementation)> entries)
     {
         public Dictionary<MethodDefinition, MethodDefinition> Methods { get; } = [];
@@ -36,10 +37,10 @@ public sealed partial class BodyGrafter
         private readonly HashSet<TypeDefinition> _types = [];
         private readonly HashSet<MethodDefinition> _methods = [];
         private readonly HashSet<FieldDefinition> _fields = [];
-        private readonly Dictionary<string, TypeDefinition> _aliases = manifest.TypeBindings.ToDictionary(
+        private readonly Dictionary<string, TypeDefinition> _aliases = typeBindings.ToDictionary(
             pair => pair.Key, pair => target.FindType(pair.Value), StringComparer.Ordinal);
 
-        private bool Owned(TypeReference type) => AssemblyNameOf(type.GetElementType().Scope) == source.Assembly.Name.Name;
+        private bool Owned(TypeReference type) => AssemblyNameOf(type.GetElementType().Scope) is { } name && source.OwnedAssemblyNames.Contains(name);
         private void Type(TypeReference? reference)
         {
             if (reference is null) return;
@@ -111,10 +112,10 @@ public sealed partial class BodyGrafter
                 var definition = source.FindType(alias.Key); Type(definition);
                 foreach (var method in definition.Methods) Method(method);
             }
-            foreach (var type in _types.OrderBy(type => type.FullName, StringComparer.Ordinal))
+            foreach (var type in _types.OrderBy(type => type.Module.Assembly.Name.Name, StringComparer.Ordinal).ThenBy(type => type.FullName, StringComparer.Ordinal))
             {
                 if (_aliases.TryGetValue(type.FullName, out var existing)) { mapper.OwnedTypes.Add(type, existing); continue; }
-                var name = Sanitize(manifest.AssemblyName) + "_" + Sanitize(type.FullName);
+                var name = Sanitize(type.Module.Assembly.Name.Name) + "_" + Sanitize(type.FullName);
                 if (target.Types.Any(candidate => candidate.Namespace == "IFixPatch.Generated" && candidate.Name == name)) throw new InvalidDataException("New type name collision: " + name);
                 var clone = new TypeDefinition("IFixPatch.Generated", name,
                     (type.Attributes & ~TypeAttributes.VisibilityMask) | TypeAttributes.Public, target.TypeSystem.Object);

@@ -50,6 +50,7 @@ public sealed class PreparedProfile
     public string CleanAssemblySha256 { get; set; } = "";
     public string CompileReferenceAssemblyPath { get; set; } = "";
     public string CompileReferenceAssemblySha256 { get; set; } = "";
+    public string? TargetPropsPath { get; set; }
 }
 
 public sealed class PatchManifest
@@ -227,6 +228,7 @@ public sealed class BuildReport
     public List<SourceFileRecord> Sources { get; set; } = [];
     public string ImplementationAssembly { get; set; } = "";
     public string ImplementationAssemblySha256 { get; set; } = "";
+    public List<string>? CompanionAssemblies { get; set; }
     public string GraftedAssembly { get; set; } = "";
     public string GraftedAssemblySha256 { get; set; } = "";
     public string ProcessConfig { get; set; } = "";

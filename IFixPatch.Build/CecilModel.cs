@@ -33,6 +33,158 @@ internal static class CecilModel
         return resolver;
     }
 
+    internal sealed class PreloadedAssemblyResolver : DefaultAssemblyResolver
+    {
+        private readonly Dictionary<string, AssemblyDefinition> _preloaded = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Register(AssemblyDefinition assembly) => _preloaded[assembly.Name.Name] = assembly;
+
+        public override AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters)
+        {
+            if (_preloaded.TryGetValue(name.Name, out var assembly))
+                return assembly;
+            return base.Resolve(name, parameters);
+        }
+    }
+
+    /// <summary>
+    /// Holds the primary implementation assembly and any companion assemblies (e.g. from C#
+    /// <c>&lt;ProjectReference&gt;</c>) wired to a single shared in-memory resolver so cross-assembly
+    /// Cecil <c>Resolve()</c> calls always see the exact mutated in-memory definitions.
+    /// </summary>
+    internal sealed class ImplementationAssemblySet : IDisposable
+    {
+        private readonly PreloadedAssemblyResolver _resolver;
+        public AssemblyDefinition Primary { get; }
+        public IReadOnlyList<AssemblyDefinition> All { get; }
+        public IReadOnlyList<ModuleDefinition> Modules { get; }
+        public HashSet<string> OwnedAssemblyNames { get; }
+
+        public ImplementationAssemblySet(
+            PreloadedAssemblyResolver resolver,
+            List<AssemblyDefinition> assemblies)
+        {
+            _resolver = resolver;
+            All = assemblies;
+            Primary = assemblies[0];
+            Modules = assemblies.Select(a => a.MainModule).ToList();
+            OwnedAssemblyNames = assemblies.Select(a => a.Name.Name).ToHashSet(StringComparer.Ordinal);
+        }
+
+        public MethodDefinition FindMethod(string fullName)
+        {
+            var matches = Modules.SelectMany(m => m.AllTypes()).SelectMany(t => t.Methods)
+                .Where(m => m.FullName == fullName).ToList();
+            return matches.Count switch
+            {
+                1 => matches[0],
+                0 => throw new InvalidDataException($"Method not found: {fullName}"),
+                _ => throw new InvalidDataException($"Method is ambiguous: {fullName}"),
+            };
+        }
+
+        public TypeDefinition FindType(string fullName)
+        {
+            var matches = Modules.SelectMany(m => m.AllTypes())
+                .Where(t => t.FullName == fullName).ToList();
+            return matches.Count switch
+            {
+                1 => matches[0],
+                0 => throw new InvalidDataException($"Type not found: {fullName}"),
+                _ => throw new InvalidDataException($"Type is ambiguous: {fullName}"),
+            };
+        }
+
+        public void Dispose()
+        {
+            foreach (var assembly in All)
+                assembly.Dispose();
+            _resolver.Dispose();
+        }
+    }
+
+    internal static ImplementationAssemblySet ReadImplementationAssemblies(
+        string primaryPath,
+        IReadOnlyList<string> companionPaths,
+        IEnumerable<string> referenceDirectories,
+        bool readSymbols = true)
+    {
+        var allPaths = new List<string> { Path.GetFullPath(primaryPath) };
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { allPaths[0] };
+        foreach (var path in companionPaths)
+        {
+            var full = Path.GetFullPath(path);
+            if (seenPaths.Add(full))
+                allPaths.Add(full);
+        }
+
+        var searchDirs = referenceDirectories
+            .Concat(allPaths.Select(p => Path.GetDirectoryName(p)!))
+            .Where(Directory.Exists)
+            .Distinct(StringComparer.Ordinal);
+        var resolver = new PreloadedAssemblyResolver();
+        foreach (var dir in searchDirs)
+            resolver.AddSearchDirectory(dir);
+
+        var loaded = new List<AssemblyDefinition>(allPaths.Count);
+        try
+        {
+            foreach (var path in allPaths)
+            {
+                var assembly = ReadWithResolver(path, resolver, readSymbols);
+                resolver.Register(assembly);
+                loaded.Add(assembly);
+            }
+            return new ImplementationAssemblySet(resolver, loaded);
+        }
+        catch
+        {
+            foreach (var assembly in loaded)
+                assembly.Dispose();
+            resolver.Dispose();
+            throw;
+        }
+    }
+
+    private static AssemblyDefinition ReadWithResolver(string path, IAssemblyResolver resolver, bool readSymbols)
+    {
+        AssemblyDefinition Read(bool symbols)
+        {
+            var assembly = AssemblyDefinition.ReadAssembly(path, new ReaderParameters
+            {
+                AssemblyResolver = resolver,
+                InMemory = true,
+                ReadSymbols = symbols,
+                ReadingMode = ReadingMode.Immediate,
+            });
+            try
+            {
+                var moduleTypes = assembly.MainModule.GetTypeReferences()
+                    .Where(type => type.Scope is ModuleReference and not ModuleDefinition)
+                    .Select(type => type.FullName).ToArray();
+                if (assembly.Modules.Count != 1 || moduleTypes.Length != 0)
+                    throw new NotSupportedException("Multi-module assemblies and module-scoped type references are not supported: " + path + ". " + string.Join(", ", moduleTypes));
+                return assembly;
+            }
+            catch
+            {
+                assembly.Dispose();
+                throw;
+            }
+        }
+
+        if (!readSymbols || !File.Exists(Path.ChangeExtension(Path.GetFullPath(path), ".pdb")))
+            return Read(false);
+        try
+        {
+            return Read(true);
+        }
+        catch (Exception exception) when (exception is SymbolsNotFoundException or SymbolsNotMatchingException)
+        {
+            return Read(false);
+        }
+    }
+
     /// <summary>
     /// <paramref name="readSymbols"/> 用于补丁实现程序集的源码定位。
     /// 符号缺失或不匹配时按无符号读取；目标元数据壳不要求携带符号。

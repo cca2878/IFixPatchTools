@@ -6,7 +6,7 @@ internal static class PatchTestData
     [
         "StackSpace", "Ldc_I4", "Ldc_I8", "Ldc_R8", "Ret", "Pop", "Br", "Switch",
         "Ldstr", "Call", "CallExtern", "Ldfld", "Ldsfld", "Ldloc", "Newanon", "Callvirtvirt",
-        "Leave", "Nop", "Ldarg", "Ldvirtftn2", "Endfinally", "Ldc_R4",
+        "Leave", "Nop", "Ldarg", "Ldvirtftn2", "Endfinally", "Ldc_R4", "Ldtype",
     ];
     public static OpCodeMap Map() => OpCodeMap.FromPairs(Names.Select((name, index) => (100 + index * 7, name)));
     public static Instr Op(string name, int operand = 0) => new() { Code = 100 + Array.IndexOf(Names, name) * 7, Operand = operand };

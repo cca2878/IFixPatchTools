@@ -116,6 +116,7 @@ public sealed class AssemblyPreparer
         prepared.CatalogSha256 = PathAndHash.Sha256(catalogPath);
         BuildJson.Save(fieldCatalogPath, fieldCatalog);
         prepared.FieldCatalogSha256 = PathAndHash.Sha256(fieldCatalogPath);
+        prepared.TargetPropsPath = TargetPropsWriter.TryWrite(prepared, outputDirectory);
         BuildJson.Save(Path.Combine(outputDirectory, "prepared-profile.json"), prepared);
         return prepared;
     }

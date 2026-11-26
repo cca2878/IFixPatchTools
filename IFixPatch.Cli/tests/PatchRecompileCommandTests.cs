@@ -116,17 +116,13 @@ public sealed class PatchRecompileCommandTests : IDisposable
     {
         var il = Path.Combine(_directory, "patch.il");
         File.WriteAllText(il, """
-            .opcode_map 3
-              10 = StackSpace
-              20 = Ldc_I4
-              30 = Ret
             .method #0
-              StackSpace 1
+              StackSpace locals=0 maxStack=1
               Ldc_I4 43
               Ret 1
             """);
         var output = Path.Combine(_directory, "assembled.bytes");
-        var result = await Invoke("assemble", il, "--base", SavePatch(), "-o", output);
+        var result = await Invoke("assemble", il, "--base", SavePatch(), "--opcode-map", SaveMap(), "-o", output);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(43, PatchReader.ReadFile(output).Methods[0].Code[1].Operand);
     }
@@ -137,10 +133,10 @@ public sealed class PatchRecompileCommandTests : IDisposable
         var patch = Document().ToPatchFile(out var map);
         var il = Path.Combine(_directory, "unknown.il");
         var text = System.Text.RegularExpressions.Regex.Replace(PatchTextAssembly.Disassemble(patch, map),
-            @"(?m)^(\s+\d+\s+)Ldc_I4\b", "${1}Ldc_I44");
+            @"(?m)^(\s+)Ldc_I4\b", "${1}Ldc_I44");
         File.WriteAllText(il, text);
         var output = ProtectedOutput();
-        var result = await Invoke("assemble", il, "--base", SavePatch(), "-o", output);
+        var result = await Invoke("assemble", il, "--base", SavePatch(), "--opcode-map", SaveMap(), "-o", output);
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("Unknown instruction", result.Error);
         AssertProtected(output);
@@ -180,17 +176,16 @@ public sealed class PatchRecompileCommandTests : IDisposable
         var metadata = withOpcodeEnum ? WriteMetadata() : Directory.CreateDirectory(Path.Combine(_directory, "empty-metadata")).FullName;
         var il = Path.Combine(_directory, "metadata.il");
         File.WriteAllText(il, """
-            .opcode_map 3
-              10 = StackSpace
-              20 = Ldc_I4
-              30 = Ret
             .method #0
-              StackSpace 1
+              StackSpace locals=0 maxStack=1
               Ldc_I4 -19
               Ret 1
             """);
         var output = Path.Combine(_directory, "metadata.bytes");
-        var result = await Invoke("assemble", il, "--base", SavePatch(), "--target", metadata, "-o", output);
+        var args = withOpcodeEnum
+            ? new[] { "assemble", il, "--base", SavePatch(), "--target", metadata, "-o", output }
+            : new[] { "assemble", il, "--base", SavePatch(), "--target", metadata, "--opcode-map", SaveMap(), "-o", output };
+        var result = await Invoke(args);
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(result.Error);
         Assert.Equal(-19, Assert.Single(PatchReader.ReadFile(output).Methods).Code[1].Operand);
@@ -325,6 +320,13 @@ public sealed class PatchRecompileCommandTests : IDisposable
     {
         var path = Path.Combine(_directory, "input.bytes");
         PatchWriter.WriteFile(path, Document().ToPatchFile(out _));
+        return path;
+    }
+
+    private string SaveMap()
+    {
+        var path = Path.Combine(_directory, "opcodes.map");
+        File.WriteAllText(path, "StackSpace=10\nLdc_I4=20\nRet=30\n");
         return path;
     }
 

@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace IFixPatch.Core;
 
-/// <summary>把一个方法的 Instr[] 渲染成带控制流标签与异常区标注的反汇编清单。</summary>
+/// <summary>把一个方法的 Instr[] 渲染成规范、可读、可直接回编的语义化 IL 文本。</summary>
 public sealed class Disassembler(PatchFile p, OpCodeMap map)
 {
     private readonly PatchFile _p = p;
@@ -76,7 +76,7 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
             if (eh.TryStart == -1) labels.Remove(-1);
         }
 
-        // pass 2：渲染
+        // pass 2：渲染（无陈旧 PC 行号前缀，仅在跳转/EH 目标位置放标签）
         var sb = new StringBuilder();
         foreach (var eh in m.Handlers)
         {
@@ -90,7 +90,7 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
         {
             if (labels.Contains(line.Index)) sb.Append($"  L{line.Index:0000}:\n");
             var operand = line.OperandText ?? line.Operand.ToString(CultureInfo.InvariantCulture);
-            sb.Append($"    {line.Index,5:0000}  {line.Mnemonic,-14} {operand,10}");
+            sb.Append($"    {line.Mnemonic,-14} {operand}");
             if (line.Annot.Length > 0) sb.Append($"   ; {line.Annot}");
             sb.Append('\n');
         }
@@ -112,7 +112,9 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
         }
         else if (mn == "StackSpace")
         {
-            line.Annot = $"locals={ins.Operand >> 16}, maxStack={ins.Operand & 0xFFFF}";
+            int locals = (int)((uint)ins.Operand >> 16);
+            int maxStack = ins.Operand & 0xFFFF;
+            line.OperandText = $"locals={locals} maxStack={maxStack}";
         }
         else if (mn == "Ldc_I8" || mn == "Ldc_R8")
         {
@@ -144,12 +146,19 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
         }
         else if (mn == "Ldc_R4")
         {
-            line.Annot = $"= {BitConverter.Int32BitsToSingle(ins.Operand).ToString(CultureInfo.InvariantCulture)}";
+            var f = BitConverter.Int32BitsToSingle(ins.Operand);
+            var g9 = f.ToString("G9", CultureInfo.InvariantCulture);
+            line.OperandText = !float.IsNaN(f) && !float.IsInfinity(f) &&
+                               float.TryParse(g9, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
+                               BitConverter.SingleToInt32Bits(parsed) == ins.Operand
+                ? g9 + "f"
+                : $"bits32:0x{unchecked((uint)ins.Operand):X8}";
         }
         else if (mn == "Ldstr")
         {
-            line.Annot = ins.Operand >= 0 && ins.Operand < _p.InternStrings.Count
-                ? $"\"{Escape(_p.InternStrings[ins.Operand])}\"" : $"str#{ins.Operand}";
+            line.OperandText = $"str#{ins.Operand}";
+            if (ins.Operand >= 0 && ins.Operand < _p.InternStrings.Count)
+                line.Annot = $"\"{Escape(_p.InternStrings[ins.Operand])}\"";
         }
         else if (mn == "Switch")
         {
@@ -179,41 +188,51 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
         else if (CallFamily.Contains(mn))
         {
             int id = ins.Operand & 0xFFFF, pc = (int)((uint)ins.Operand >> 16);
-            line.Annot = mn switch
+            switch (mn)
             {
-                "CallExtern" or "Newobj" => $"argc={pc}, extern#{id} = {FormatExtern(id)}",
-                "Callvirtvirt" => $"argc={pc}, vtable[{id}]",
-                _ => $"argc={pc}, method#{id}",
-            };
+                case "CallExtern":
+                case "Newobj":
+                    line.OperandText = $"extern#{id} argc={pc}";
+                    line.Annot = FormatExtern(id);
+                    break;
+                case "Callvirtvirt":
+                    line.OperandText = $"vtable[{id}] argc={pc}";
+                    break;
+                default:
+                    line.OperandText = $"method#{id} argc={pc}";
+                    break;
+            }
         }
         else if (TypeOperand.Contains(mn))
         {
-            line.Annot = ins.Operand >= 0 ? PrettyType(ins.Operand) : $"type#{ins.Operand}";
+            line.OperandText = $"type#{ins.Operand}";
+            if (ins.Operand >= 0)
+                line.Annot = PrettyType(ins.Operand);
         }
         else if (FieldFamily.Contains(mn))
         {
-            if (ins.Operand >= 0 && ins.Operand < _p.Fields.Count)
+            if (ins.Operand >= 0)
             {
-                var f = _p.Fields[ins.Operand];
-                line.Annot = $"{PrettyType(f.DeclaringTypeId)}.{f.Name}{(f.IsNew ? " (new)" : "")}";
-            }
-            else if (ins.Operand >= 0)
-            {
-                line.Annot = $"field#{ins.Operand}";
+                line.OperandText = $"field#{ins.Operand}";
+                if (ins.Operand < _p.Fields.Count)
+                {
+                    var f = _p.Fields[ins.Operand];
+                    line.Annot = $"{PrettyType(f.DeclaringTypeId)}.{f.Name}{(f.IsNew ? " (new)" : "")}";
+                }
             }
             else
             {
                 // 负数操作数分两种语义：实例形式寻址栈上闭包实例的字段（下标各闭包自算），
-                // 静态形式才是全局唯一的 VM 静态字段表。标注必须区分，否则读者会当成同一批全局量。
-                int neg = -(ins.Operand + 1);
-                line.Annot = mn is "Ldfld" or "Stfld" or "Ldflda"
-                    ? $"storeyField[{neg}]  (接收者闭包的第 {neg} 个字段)"
+                // 静态形式才是全局唯一的 VM 静态字段表。
+                int neg = unchecked(-(ins.Operand + 1));
+                line.OperandText = mn is "Ldfld" or "Stfld" or "Ldflda"
+                    ? $"storeyField[{neg}]"
                     : $"vmStaticField[{neg}]";
             }
         }
         else if (mn == "Newanon")
         {
-            line.Annot = $"anonStorey#{ins.Operand}";
+            line.OperandText = $"anonStorey#{ins.Operand}";
         }
         else if (mn == "Leave")
         {

@@ -18,9 +18,17 @@ internal static class GenericHelperMonomorphizer
     public static void Monomorphize(
         ModuleDefinition implementationModule,
         IEnumerable<MethodDefinition> roots,
+        IReadOnlyDictionary<string, string>? typeBindings = null) =>
+        Monomorphize([implementationModule], roots, typeBindings);
+
+    public static void Monomorphize(
+        IReadOnlyList<ModuleDefinition> implementationModules,
+        IEnumerable<MethodDefinition> roots,
         IReadOnlyDictionary<string, string>? typeBindings = null)
     {
-        var ownedAssembly = implementationModule.Assembly.Name.Name;
+        var ownedAssemblies = implementationModules
+            .Select(m => m.Assembly.Name.Name)
+            .ToHashSet(StringComparer.Ordinal);
         bool IsOwned(TypeReference type)
         {
             var elem = type.GetElementType();
@@ -30,7 +38,7 @@ internal static class GenericHelperMonomorphizer
                 ModuleDefinition m => m.Assembly.Name.Name,
                 _ => null,
             };
-            return scope == ownedAssembly;
+            return scope is not null && ownedAssemblies.Contains(scope);
         }
 
         var worklist = new Queue<MethodDefinition>();
@@ -38,7 +46,7 @@ internal static class GenericHelperMonomorphizer
         var scannedTypes = new HashSet<TypeDefinition>();
         var specializations = new Dictionary<string, MethodDefinition>(StringComparer.Ordinal);
         var usedNames = new HashSet<string>(
-            implementationModule.AllTypes().SelectMany(t => t.Methods).Select(m => $"{m.DeclaringType.FullName}::{m.Name}"),
+            implementationModules.SelectMany(mod => mod.AllTypes()).SelectMany(t => t.Methods).Select(m => $"{m.DeclaringType.FullName}::{m.Name}"),
             StringComparer.Ordinal);
 
         void EnqueueMethod(MethodDefinition? method)
@@ -80,7 +88,7 @@ internal static class GenericHelperMonomorphizer
         {
             foreach (var key in typeBindings.Keys)
             {
-                var td = implementationModule.GetType(key);
+                var td = implementationModules.Select(mod => mod.GetType(key)).FirstOrDefault(t => t is not null);
                 if (td is not null)
                 {
                     EnqueueOwnedType(td);
@@ -124,7 +132,7 @@ internal static class GenericHelperMonomorphizer
                     if (IsOwned(gim.DeclaringType) && gim.ElementMethod.Resolve() is { } def &&
                         def.IsStatic && def.HasGenericParameters && !def.DeclaringType.HasGenericParameters && def.HasBody)
                     {
-                        var specialized = GetOrCreateSpecialization(def, gim.GenericArguments.ToArray(), specializations, usedNames, implementationModule);
+                        var specialized = GetOrCreateSpecialization(def, gim.GenericArguments.ToArray(), specializations, usedNames, def.Module);
                         instruction.Operand = specialized;
                         EnqueueMethod(specialized);
                         continue;

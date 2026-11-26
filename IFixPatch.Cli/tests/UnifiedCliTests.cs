@@ -85,16 +85,19 @@ public sealed class UnifiedCliTests
         Assert.Equal(0, disasm.ExitCode);
         Assert.Contains("; fix: Example.Calculator::ReadA()", disasm.Output);
         Assert.DoesNotContain(".method #1", disasm.Output);
+        Assert.DoesNotContain(".meta ", disasm.Output);
+        Assert.DoesNotContain(".intern_strings ", disasm.Output);
 
-        var editedIl = disasm.Output.Replace("\"before\"", "\"after\"");
+        var editedIl = disasm.Output.Replace("str#0", "\"after\"");
         var ilPath = Path.Combine(f.DirectoryPath, "edited.il");
         File.WriteAllText(ilPath, editedIl);
         var outPath = Path.Combine(f.DirectoryPath, "out.bytes");
 
-        var assemble = await CliTestHelper.Invoke("patch", "assemble", ilPath, "--base", basePath, "-o", outPath);
+        var assemble = await CliTestHelper.Invoke("patch", "assemble", ilPath, "--base", basePath, "--opcode-map", mapPath, "-o", outPath);
         Assert.Equal(0, assemble.ExitCode);
         var rebuilt = PatchReader.ReadFile(outPath);
-        Assert.Equal(["after"], rebuilt.InternStrings);
+        Assert.Equal(["before", "after"], rebuilt.InternStrings);
+        Assert.Equal(1, rebuilt.Methods[0].Code[1].Operand);
         Assert.Equal(2, rebuilt.Methods[1].Code[1].Operand);
     }
 
@@ -138,5 +141,38 @@ public sealed class UnifiedCliTests
         var slotChange = Assert.Single(doc.RootElement.GetProperty("slotChanges").EnumerateArray());
         Assert.Equal(3, slotChange.GetProperty("leftSlot").GetInt32());
         Assert.Equal(55, slotChange.GetProperty("rightSlot").GetInt32());
+    }
+
+    [Fact]
+    public async Task SourceCompileSupportsCsprojDirectlyAgainstDummyDllDirectory()
+    {
+        using var fixture = new InjectedTargetFixture();
+        var cacheDir = Path.Combine(fixture.DirectoryPath, "csproj-cache");
+        var projDir = Directory.CreateDirectory(Path.Combine(fixture.DirectoryPath, "CliPatch")).FullName;
+        var csproj = Path.Combine(projDir, "CliPatch.csproj");
+        File.WriteAllText(csproj, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <Import Project="$(IFixTargetProps)" Condition="'$(IFixTargetProps)' != ''" />
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(projDir, "Hook.cs"), """
+            using IFixPatch.Annotations;
+
+            namespace CliPatch;
+
+            public static class Hook
+            {
+                [PatchTarget(typeof(Example.Calculator), nameof(Example.Calculator.Compute), ExpectedSlot = 3)]
+                public static int ComputeHook() => 1234;
+            }
+            """);
+        var outDir = Path.Combine(fixture.DirectoryPath, "cli-compile-out");
+        var result = await CliTestHelper.Invoke("source", "compile", fixture.DirectoryPath, csproj, "-o", outDir, "--cache-dir", cacheDir);
+        Assert.True(result.ExitCode == 0, result.Output + result.Error);
+        Assert.True(File.Exists(Path.Combine(outDir, "build-report.json")));
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "build-report.json")));
+        var binding = Assert.Single(report.RootElement.GetProperty("bindings").EnumerateArray());
+        Assert.Equal("System.Int32 Example.Calculator::Compute()", binding.GetProperty("target").GetString());
+        Assert.Equal(3, binding.GetProperty("nativeSlot").GetInt32());
     }
 }

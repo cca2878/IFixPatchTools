@@ -10,7 +10,7 @@ dotnet run -c Release --project IFixPatch.Cli -- patch validate samples/roundtri
 dotnet run -c Release --project IFixPatch.Cli -- patch repatch --ir samples/roundtrip/sample.ir.json -o .work/roundtrip/sample.bytes
 dotnet run -c Release --project IFixPatch.Cli -- patch info .work/roundtrip/sample.bytes --opcode-map samples/roundtrip/opcodes.txt
 dotnet run -c Release --project IFixPatch.Cli -- patch disasm .work/roundtrip/sample.bytes --opcode-map samples/roundtrip/opcodes.txt -o .work/roundtrip/sample.il
-dotnet run -c Release --project IFixPatch.Cli -- patch assemble .work/roundtrip/sample.il --base .work/roundtrip/sample.bytes -o .work/roundtrip/rebuilt.bytes
+dotnet run -c Release --project IFixPatch.Cli -- patch assemble .work/roundtrip/sample.il --base .work/roundtrip/sample.bytes --opcode-map samples/roundtrip/opcodes.txt -o .work/roundtrip/rebuilt.bytes
 cmp .work/roundtrip/sample.bytes .work/roundtrip/rebuilt.bytes
 ```
 

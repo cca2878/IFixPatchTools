@@ -91,15 +91,18 @@ public sealed class PatchValidationTests
         Assert.Contains(PatchValidation.Validate(patch, PatchTestData.Map()), message => message.Contains("try start"));
     }
 
-    [Fact]
-    public void IlRejectsReadonlySideTableEdits()
+    [Theory]
+    [InlineData(".meta magic 0x0\n")]
+    [InlineData(".opcode_map 1\n  1 = Ret\n")]
+    [InlineData(".extern_types 1\n  #0 \"Example.Other\"\n")]
+    public void IlRejectsRemovedHeaderDirectives(string header)
     {
         var patch = PatchTestData.Patch();
         var map = PatchTestData.Map();
-        var text = PatchTextAssembly.Disassemble(patch, map).Replace("Example.Calculator", "Example.Other", StringComparison.Ordinal);
+        var text = header + PatchTextAssembly.Disassemble(patch, map);
 
         var error = Assert.Throws<InvalidDataException>(() => PatchTextAssembly.Assemble(text, patch, map));
-        Assert.Contains("read-only", error.Message);
+        Assert.Contains("canonical .il overlay format", error.Message);
     }
 
     [Theory]

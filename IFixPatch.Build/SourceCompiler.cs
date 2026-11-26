@@ -71,7 +71,7 @@ public sealed class SourceCompiler
         return outputPath;
     }
 
-    private static List<string> CollectReferences(PreparedProfile prepared)
+    internal static List<string> CollectReferences(PreparedProfile prepared, bool includeAnnotations = true)
     {
         var references = new Dictionary<string, (string Identity, string Path)>(StringComparer.OrdinalIgnoreCase);
         void Add(string path, bool preferred)
@@ -95,6 +95,8 @@ public sealed class SourceCompiler
         var frameworkNames = references.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         Add(prepared.CompileReferenceAssemblyPath, true);
         Add(prepared.IFixCoreAssemblyPath, true);
+        if (includeAnnotations && TargetPropsWriter.FindAnnotationsAssembly() is { } annotationsPath)
+            Add(annotationsPath, true);
         var preferredNames = references.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var directory in prepared.ReferenceDirectories)
         {
@@ -133,7 +135,7 @@ public sealed class SourceCompiler
         }
     }
 
-    private static string FindFrameworkReferenceDirectory(string targetFramework)
+    internal static string FindFrameworkReferenceDirectory(string targetFramework)
     {
         var (packageName, frameworkDirectory) = targetFramework.ToLowerInvariant() switch
         {

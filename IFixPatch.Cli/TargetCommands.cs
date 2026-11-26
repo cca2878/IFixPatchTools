@@ -41,6 +41,8 @@ internal static class TargetCommands
                 Console.WriteLine($"clean shell: {prepared.CleanAssemblyPath}");
                 Console.WriteLine($"compile reference: {prepared.CompileReferenceAssemblyPath}");
                 Console.WriteLine($"field catalog: {prepared.FieldCatalogPath}");
+                if (prepared.TargetPropsPath is not null)
+                    Console.WriteLine($"target props: {prepared.TargetPropsPath}");
                 return 0;
             })), targetArg, outputOpt, assemblyOpt, knownPatchOpt);
         return cmd;

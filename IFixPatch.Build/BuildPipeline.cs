@@ -2,13 +2,16 @@ namespace IFixPatch.Build;
 
 public sealed class BuildPipeline
 {
-    public BuildReport Build(string preparedProfilePath, string manifestPath, string outputDirectory)
+    public BuildReport Build(string preparedProfilePath, string manifestOrProjectPath, string outputDirectory)
     {
+        if (manifestOrProjectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            return BuildProject(preparedProfilePath, manifestOrProjectPath, outputDirectory);
+
         preparedProfilePath = Path.GetFullPath(preparedProfilePath);
-        manifestPath = Path.GetFullPath(manifestPath);
+        manifestOrProjectPath = Path.GetFullPath(manifestOrProjectPath);
         outputDirectory = Path.GetFullPath(outputDirectory);
         var prepared = BuildJson.Load<PreparedProfile>(preparedProfilePath);
-        var manifest = PathAndHash.LoadResolvedManifest(manifestPath);
+        var manifest = PathAndHash.LoadResolvedManifest(manifestOrProjectPath);
         PathAndHash.RequireAssemblyFileName(manifest.AssemblyName, "Implementation assembly name");
         ValidatePrepared(prepared);
         if (StringComparer.OrdinalIgnoreCase.Equals(manifest.AssemblyName, prepared.TargetAssemblyName))
@@ -28,8 +31,8 @@ public sealed class BuildPipeline
         {
             PreparedProfile = preparedProfilePath,
             PreparedProfileSha256 = PathAndHash.Sha256(preparedProfilePath),
-            Manifest = manifestPath,
-            ManifestSha256 = PathAndHash.Sha256(manifestPath),
+            Manifest = manifestOrProjectPath,
+            ManifestSha256 = PathAndHash.Sha256(manifestOrProjectPath),
             Sources = [.. manifest.Sources.Select(source => new SourceFileRecord
             {
                 Path = source,
@@ -37,6 +40,73 @@ public sealed class BuildPipeline
             })],
             ImplementationAssembly = implementationPath,
             ImplementationAssemblySha256 = PathAndHash.Sha256(implementationPath),
+            GraftedAssembly = graftedPath,
+            GraftedAssemblySha256 = PathAndHash.Sha256(graftedPath),
+            ProcessConfig = processConfigPath,
+            ProcessConfigSha256 = PathAndHash.Sha256(processConfigPath),
+            Bindings = bindings,
+            HasTypeGraph = grafter.HasTypeGraph,
+            NewTypes = grafter.NewTypes,
+            AddedFields = grafter.AddedFields,
+            AddedProperties = grafter.AddedProperties,
+            Helpers = [.. grafter.Helpers],
+            GenericInstances = [.. grafter.GenericInstances],
+            Size = grafter.Size,
+            Diagnostics = [.. grafter.Diagnostics],
+        };
+        BuildJson.Save(Path.Combine(outputDirectory, "build-report.json"), report);
+        return report;
+    }
+
+    public BuildReport BuildProject(
+        string preparedProfilePath,
+        string projectPath,
+        string outputDirectory,
+        ProjectBuildOptions? options = null)
+    {
+        preparedProfilePath = Path.GetFullPath(preparedProfilePath);
+        projectPath = Path.GetFullPath(projectPath);
+        outputDirectory = Path.GetFullPath(outputDirectory);
+        var prepared = BuildJson.Load<PreparedProfile>(preparedProfilePath);
+        ValidatePrepared(prepared);
+
+        Directory.CreateDirectory(outputDirectory);
+        var compiled = new ProjectCompiler().Compile(prepared, preparedProfilePath, projectPath, outputDirectory, options);
+        if (StringComparer.OrdinalIgnoreCase.Equals(compiled.AssemblyName, prepared.TargetAssemblyName))
+            throw new InvalidDataException("Implementation assembly name must differ from the target assembly name.");
+
+        var graftedPath = Path.Combine(outputDirectory, prepared.TargetAssemblyName + ".grafted.dll");
+        var processConfigPath = Path.Combine(outputDirectory, "process_cfg");
+        var manifest = new PatchManifest
+        {
+            Name = compiled.AssemblyName,
+            AssemblyName = compiled.AssemblyName,
+            Limits = compiled.Limits,
+        };
+
+        var grafter = new BodyGrafter();
+        var bindings = grafter.Graft(
+            prepared,
+            manifest,
+            compiled.PrimaryAssemblyPath,
+            compiled.CompanionAssemblyPaths,
+            graftedPath,
+            processConfigPath);
+
+        var report = new BuildReport
+        {
+            PreparedProfile = preparedProfilePath,
+            PreparedProfileSha256 = PathAndHash.Sha256(preparedProfilePath),
+            Manifest = projectPath,
+            ManifestSha256 = PathAndHash.Sha256(projectPath),
+            Sources = [.. compiled.SourceFiles.Select(source => new SourceFileRecord
+            {
+                Path = source,
+                Sha256 = PathAndHash.Sha256(source),
+            })],
+            ImplementationAssembly = compiled.PrimaryAssemblyPath,
+            ImplementationAssemblySha256 = PathAndHash.Sha256(compiled.PrimaryAssemblyPath),
+            CompanionAssemblies = compiled.CompanionAssemblyPaths.Count > 0 ? [.. compiled.CompanionAssemblyPaths] : null,
             GraftedAssembly = graftedPath,
             GraftedAssemblySha256 = PathAndHash.Sha256(graftedPath),
             ProcessConfig = processConfigPath,

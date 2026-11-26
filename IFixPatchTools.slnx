@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/IFixPatch.Annotations/">
+    <Project Path="IFixPatch.Annotations/IFixPatch.Annotations.csproj" />
+  </Folder>
   <Folder Name="/IFixPatch.Core/">
     <Project Path="IFixPatch.Core/IFixPatch.Core.csproj" />
     <Project Path="IFixPatch.Core/tests/IFixPatch.Core.Tests.csproj" />

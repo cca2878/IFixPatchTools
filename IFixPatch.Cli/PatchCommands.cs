@@ -218,47 +218,52 @@ internal static class PatchCommands
     {
         var patchArg = new Argument<FileInfo>("patch", "Patch binary path (*.patch.bytes)");
         var targetOpt = new Option<string?>("--target", "DummyDll directory, target/profile JSON, or prepared-profile.json");
-        var dumpOpt = new Option<FileInfo?>("--dump", "Fallback Il2CppDumper dump.cs file");
+        var dumpOpt = new Option<FileInfo?>("--dump", "Fallback Il2CppDumper dump.cs file (read-only parse/disasm)");
         var opcodeOpt = new Option<FileInfo?>("--opcode-map", "Override Code enum opcode map file");
         var methodOpt = new Option<string[]>("--method", "Filter specific method ID(s) or fix signature substring(s) (repeatable)") { AllowMultipleArgumentsPerToken = false };
-        var noHeaderOpt = new Option<bool>("--no-header", "Omit .meta/.opcode_map/.extern_types/.intern_strings header sections");
         var outputOpt = new Option<FileInfo?>(["-o", "--output"], "Output IL text path (default stdout)");
 
-        var cmd = new Command("disasm", "Disassemble patch into editable IL text (.il, round-trips via patch assemble)")
+        var cmd = new Command("disasm", "Disassemble patch into canonical editable IL overlay text (.il, round-trips via patch assemble)")
         {
-            patchArg, targetOpt, dumpOpt, opcodeOpt, methodOpt, noHeaderOpt, outputOpt,
+            patchArg, targetOpt, dumpOpt, opcodeOpt, methodOpt, outputOpt,
         };
-        cmd.SetHandler((FileInfo patch, string? target, FileInfo? dump, FileInfo? opcodeMap, string[] methods, bool noHeader, FileInfo? output) =>
-            setExit(RunDisasm(patch, target, dump, opcodeMap, methods, noHeader, output)),
-            patchArg, targetOpt, dumpOpt, opcodeOpt, methodOpt, noHeaderOpt, outputOpt);
+        cmd.SetHandler((FileInfo patch, string? target, FileInfo? dump, FileInfo? opcodeMap, string[] methods, FileInfo? output) =>
+            setExit(RunDisasm(patch, target, dump, opcodeMap, methods, output)),
+            patchArg, targetOpt, dumpOpt, opcodeOpt, methodOpt, outputOpt);
         return cmd;
     }
 
     private static Command BuildAssemble(Action<int> setExit)
     {
-        var ilArg = new Argument<FileInfo>("il", "Editable IL text file (*.il)");
+        var ilArg = new Argument<string>("il", "Editable IL overlay file (*.il) or '-' to read from stdin");
         var baseOpt = new Option<FileInfo>("--base", "Base patch binary owning unchanged methods and side tables") { IsRequired = true };
         var outputOpt = new Option<FileInfo>(["--output", "-o"], "Output patch binary path") { IsRequired = true };
         var targetOpt = new Option<string?>("--target", "DummyDll directory, target/profile JSON, or prepared-profile.json");
+        var dumpOpt = new Option<FileInfo?>("--dump", "Fallback Il2CppDumper dump.cs file");
+        var opcodeOpt = new Option<FileInfo?>("--opcode-map", "Override Code enum opcode map file");
 
-        var cmd = new Command("assemble", "Assemble edited IL text over a base patch into *.patch.bytes")
+        var cmd = new Command("assemble", "Apply edited IL overlay over a base patch into *.patch.bytes")
         {
-            ilArg, baseOpt, outputOpt, targetOpt,
+            ilArg, baseOpt, outputOpt, targetOpt, dumpOpt, opcodeOpt,
         };
-        cmd.SetHandler((FileInfo input, FileInfo basis, FileInfo output, string? target) =>
+        cmd.SetHandler((string input, FileInfo basis, FileInfo output, string? target, FileInfo? dump, FileInfo? opcodeMap) =>
             setExit(CliProgram.Guard(() =>
             {
-                using var source = target is null ? null : TargetResolver.OpenMetadata(target);
+                var source = CreateMetadataSource(target, dump, Console.Error);
+                using var metadataLifetime = source as IDisposable;
+                if ((target is not null || dump is not null) && source is null) return 2;
+                var map = ResolveOpcodeMap(opcodeMap, source, Console.Error, out var ok);
+                if (!ok) return 2;
+
+                var text = input == "-"
+                    ? Console.In.ReadToEnd()
+                    : File.ReadAllText(Path.GetFullPath(input));
                 var patch = PatchReader.ReadFile(basis.FullName, source);
-                var rebuilt = PatchTextAssembly.Assemble(
-                    File.ReadAllText(input.FullName),
-                    patch,
-                    source?.TryGetOpCodeMap() ?? new OpCodeMap(),
-                    out var map);
-                PatchWriter.WriteValidatedFile(output.FullName, rebuilt, map);
+                var rebuilt = PatchTextAssembly.Assemble(text, patch, map, out var effectiveMap);
+                PatchWriter.WriteValidatedFile(output.FullName, rebuilt, effectiveMap);
                 Console.WriteLine($"assembled {rebuilt.Methods.Count} methods -> {output.FullName}");
                 return 0;
-            }, validationExitCode: 2)), ilArg, baseOpt, outputOpt, targetOpt);
+            }, validationExitCode: 2)), ilArg, baseOpt, outputOpt, targetOpt, dumpOpt, opcodeOpt);
         return cmd;
     }
 
@@ -443,7 +448,7 @@ internal static class PatchCommands
         }
     }
 
-    private static int RunDisasm(FileInfo patchFile, string? target, FileInfo? dump, FileInfo? opcodeMapFile, string[] methods, bool noHeader, FileInfo? output)
+    private static int RunDisasm(FileInfo patchFile, string? target, FileInfo? dump, FileInfo? opcodeMapFile, string[] methods, FileInfo? output)
     {
         TextWriter err = Console.Error;
         if (!patchFile.Exists) { err.WriteLine($"error: 找不到补丁文件: {patchFile.FullName}"); return 2; }
@@ -472,7 +477,6 @@ internal static class PatchCommands
             il = PatchTextAssembly.Disassemble(p, map, new DisassembleOptions
             {
                 MethodPatterns = methods.Length > 0 ? methods : null,
-                IncludeHeader = !noHeader,
             });
         }
         catch (InvalidDataException e)

@@ -57,7 +57,7 @@ public sealed class PatchCommandTests
         var result = await Invoke(args.ToArray());
         Assert.Equal(0, result.ExitCode);
         var text = outputFile ? File.ReadAllText(f.OutputPath) : result.Output;
-        var patch = PatchTextAssembly.Assemble(text, f.Patch, new OpCodeMap());
+        var patch = PatchTextAssembly.Assemble(text, f.Patch, f.Fixture.Map);
         Assert.Equal(0x123456789ABCDEF0UL, patch.Magic);
         Assert.Equal(42, patch.Methods[0].Code[1].Operand);
         Assert.Equal("ReadA", patch.FixList[0].Method.Name);

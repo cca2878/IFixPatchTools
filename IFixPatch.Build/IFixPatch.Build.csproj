@@ -6,7 +6,23 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../IFixPatch.Core/IFixPatch.Core.csproj" />
+    <ProjectReference Include="../IFixPatch.Annotations/IFixPatch.Annotations.csproj"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="None"
+                      SkipGetTargetFrameworkProperties="true"
+                      SetTargetFramework="TargetFramework=net471" />
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net471" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
+  <Target Name="IncludeAnnotationsAssembly" AfterTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_AnnotationsDll Include="$(MSBuildThisFileDirectory)../IFixPatch.Annotations/bin/$(Configuration)/net471/IFixPatch.Annotations.dll" />
+      <Content Include="@(_AnnotationsDll)"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest"
+               Link="IFixPatch.Annotations.dll"
+               Pack="true"
+               PackagePath="lib/net10.0/" />
+    </ItemGroup>
+  </Target>
 </Project>
