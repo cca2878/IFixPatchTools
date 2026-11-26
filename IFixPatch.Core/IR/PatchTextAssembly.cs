@@ -4,12 +4,83 @@ using System.Text.RegularExpressions;
 
 namespace IFixPatch.Core.IR;
 
-/// <summary>Editable method bodies. Metadata and side tables remain owned by the base patch.</summary>
+public sealed class DisassembleOptions
+{
+    public IReadOnlyCollection<int>? MethodIds { get; set; }
+    public IReadOnlyCollection<string>? MethodPatterns { get; set; }
+    public bool IncludeHeader { get; set; } = true;
+}
+
+/// <summary>Editable method bodies and intern string table. Structural side tables remain owned by the base patch.</summary>
 public static class PatchTextAssembly
 {
-    public static string Disassemble(PatchFile patch, OpCodeMap map)
+    public static string Disassemble(PatchFile patch, OpCodeMap map) => Disassemble(patch, map, null);
+
+    public static string Disassemble(PatchFile patch, OpCodeMap map, DisassembleOptions? options)
     {
+        options ??= new DisassembleOptions();
         var text = new StringBuilder();
+        var disassembler = new Disassembler(patch, map);
+        var fixByMethodId = patch.FixList
+            .GroupBy(f => f.MethodId)
+            .ToDictionary(g => g.Key, g => g.Select(x => disassembler.FormatSig(x.Method)).ToList());
+
+        var selectedMethods = SelectMethods(patch, fixByMethodId, options);
+        if (options.IncludeHeader)
+            AppendHeader(text, patch, map);
+
+        foreach (var method in selectedMethods)
+        {
+            if (fixByMethodId.TryGetValue(method.Id, out var fixSigs))
+                foreach (var sig in fixSigs)
+                    text.AppendLine($"; fix: {sig}");
+            text.AppendLine($".method #{method.Id} code {method.Code.Count} eh {method.Handlers.Count}");
+            text.Append(disassembler.Format(method));
+        }
+        return text.ToString();
+    }
+
+    private static List<IFixMethod> SelectMethods(
+        PatchFile patch,
+        Dictionary<int, List<string>> fixByMethodId,
+        DisassembleOptions options)
+    {
+        var nonEmpty = patch.Methods.Where(method => !method.IsEmpty).ToList();
+        var hasIds = options.MethodIds is { Count: > 0 };
+        var hasPatterns = options.MethodPatterns is { Count: > 0 };
+        if (!hasIds && !hasPatterns)
+            return nonEmpty;
+
+        var idSet = new HashSet<int>(options.MethodIds ?? []);
+        var patterns = new List<string>();
+        if (options.MethodPatterns is not null)
+        {
+            foreach (var raw in options.MethodPatterns)
+            {
+                var trimmed = raw.Trim();
+                if (trimmed.Length == 0) continue;
+                var idCandidate = trimmed.StartsWith('#') ? trimmed[1..] : trimmed;
+                if (int.TryParse(idCandidate, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedId))
+                    idSet.Add(parsedId);
+                else
+                    patterns.Add(trimmed);
+            }
+        }
+
+        var matched = nonEmpty.Where(m =>
+            idSet.Contains(m.Id) ||
+            (patterns.Count > 0 &&
+             fixByMethodId.TryGetValue(m.Id, out var sigs) &&
+             sigs.Any(sig => patterns.Any(p => sig.Contains(p, StringComparison.OrdinalIgnoreCase)))))
+            .ToList();
+
+        if (matched.Count == 0)
+            throw new InvalidDataException("No non-empty patch methods matched the requested --method filter.");
+        return matched;
+    }
+
+    private static void AppendHeader(StringBuilder text, PatchFile patch, OpCodeMap map)
+    {
         text.AppendLine($".meta magic 0x{patch.Magic:X16} bridge \"{Escape(patch.InterfaceBridgeType)}\" wrapper \"{Escape(patch.WrapperManagerType)}\" idmap \"{Escape(patch.IdMapSuffix)}\"");
         text.AppendLine($".opcode_map {map.Count}");
         foreach (var item in map.Enumerate().OrderBy(item => item.Value)) text.AppendLine($"  {item.Value} = {item.Key}");
@@ -17,13 +88,6 @@ public static class PatchTextAssembly
         for (var i = 0; i < patch.ExternTypes.Count; i++) text.AppendLine($"  #{i} \"{Escape(patch.ExternTypes[i])}\"");
         text.AppendLine($".intern_strings {patch.InternStrings.Count}");
         for (var i = 0; i < patch.InternStrings.Count; i++) text.AppendLine($"  #{i} \"{Escape(patch.InternStrings[i])}\"");
-        var disassembler = new Disassembler(patch, map);
-        foreach (var method in patch.Methods.Where(method => !method.IsEmpty))
-        {
-            text.AppendLine($".method #{method.Id} code {method.Code.Count} eh {method.Handlers.Count}");
-            text.Append(disassembler.Format(method));
-        }
-        return text.ToString();
     }
 
     public static PatchFile Assemble(string text, PatchFile basePatch, OpCodeMap map) => Assemble(text, basePatch, map, out _);
@@ -37,6 +101,7 @@ public static class PatchTextAssembly
                 throw new InvalidDataException("Unknown directive: " + line);
         foreach (var prefix in new[] { ".meta ", ".opcode_map ", ".extern_types ", ".intern_strings " })
             if (lines.Count(line => line.StartsWith(prefix, StringComparison.Ordinal)) > 1) throw new InvalidDataException("Duplicate section: " + prefix);
+
         var pairs = map.Enumerate().ToDictionary(item => item.Value, item => item.Key, StringComparer.Ordinal);
         var mapHeader = Array.FindIndex(lines, line => line.StartsWith(".opcode_map ", StringComparison.Ordinal));
         if (mapHeader >= 0)
@@ -61,22 +126,33 @@ public static class PatchTextAssembly
         var validation = effectiveMap.Validate();
         if (validation.Unknown.Count != 0 || validation.ValueConflicts.Count != 0 || validation.NameConflicts.Count != 0)
             throw new InvalidDataException("Invalid opcode map.");
-        var expected = Disassemble(basePatch, effectiveMap).Split('\n').Select(line => line.Trim()).Where(line => line.Length != 0).ToArray();
-        // These printed sections are informational; reject edits rather than silently discarding them.
-        foreach (var prefix in new[] { ".meta ", ".extern_types ", ".intern_strings " })
+
+        var headerBuilder = new StringBuilder();
+        AppendHeader(headerBuilder, basePatch, effectiveMap);
+        var expected = headerBuilder.ToString().Split('\n').Select(line => line.Trim()).Where(line => line.Length != 0).ToArray();
+
+        static string[] ExtractSection(string[] source, string prefix)
         {
-            string[] Section(string[] source)
-            {
-                var start = Array.FindIndex(source, line => line.StartsWith(prefix, StringComparison.Ordinal));
-                if (start < 0) return [];
-                var end = start + 1;
-                while (end < source.Length && !source[end].StartsWith('.')) end++;
-                return source[start..end];
-            }
-            var section = Section(lines);
-            if (section.Length != 0 && !section.SequenceEqual(Section(expected)))
+            var start = Array.FindIndex(source, line => line.StartsWith(prefix, StringComparison.Ordinal));
+            if (start < 0) return [];
+            var end = start + 1;
+            while (end < source.Length && !source[end].StartsWith('.')) end++;
+            return source[start..end];
+        }
+
+        // .meta and .extern_types remain read-only; .intern_strings is editable in IL text.
+        foreach (var prefix in new[] { ".meta ", ".extern_types " })
+        {
+            var section = ExtractSection(lines, prefix);
+            if (section.Length != 0 && !section.SequenceEqual(ExtractSection(expected, prefix)))
                 throw new InvalidDataException($"{prefix.Trim()} is read-only in IL text; edit IR to change side tables.");
         }
+
+        List<string>? editedStrings = null;
+        var stringSection = ExtractSection(lines, ".intern_strings ");
+        if (stringSection.Length != 0)
+            editedStrings = ParseInternStrings(stringSection);
+
         for (var at = 0; at < lines.Length && !lines[at].StartsWith(".method ", StringComparison.Ordinal); at++)
         {
             if (lines[at].StartsWith(".meta ", StringComparison.Ordinal)) continue;
@@ -87,8 +163,15 @@ public static class PatchTextAssembly
             if (count < 0 || count > lines.Length - at - 1) throw new InvalidDataException("Invalid section size: " + prefix);
             at += count;
         }
+
         var document = PatchDocument.FromPatchFile(basePatch, map);
         var result = document.ToPatchFile(out _);
+        if (editedStrings is not null)
+        {
+            result.InternStrings.Clear();
+            result.InternStrings.AddRange(editedStrings);
+        }
+
         var seen = new HashSet<int>();
         for (var at = 0; at < lines.Length; at++)
         {
@@ -103,6 +186,25 @@ public static class PatchTextAssembly
             at = end - 1;
         }
         PatchValidation.RequireValid(result, effectiveMap);
+        return result;
+    }
+
+    private static List<string> ParseInternStrings(string[] section)
+    {
+        var count = Integer(section[0][".intern_strings ".Length..]);
+        if (count < 0 || section.Length != count + 1)
+            throw new InvalidDataException($"Invalid .intern_strings count: declared {count}, found {section.Length - 1} entries.");
+        var result = new List<string>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var match = Regex.Match(section[i + 1], @"^#(\d+)\s+""((?:[^""\\]|\\.)*)""$");
+            if (!match.Success)
+                throw new InvalidDataException("Malformed .intern_strings entry: " + section[i + 1]);
+            var index = Integer(match.Groups[1].Value);
+            if (index != i)
+                throw new InvalidDataException($".intern_strings indices must be sequential starting at #0; expected #{i}, found #{index}.");
+            result.Add(Disassembler.Unescape(match.Groups[2].Value));
+        }
         return result;
     }
 
@@ -122,13 +224,19 @@ public static class PatchTextAssembly
                 if (!labels.TryAdd(label.Groups[1].Value, logical.Count)) throw new InvalidDataException("Duplicate label: " + line);
                 continue;
             }
-            var match = Regex.Match(line, @"^(?:\d+\s+)?(code#-?\d+|\w+)(?:\s+([^\s;]+))?\s*(?:;\s*(.*))?$");
+            var semi = line.IndexOf(';');
+            var codePart = (semi >= 0 ? line[..semi] : line).Trim();
+            var commentPart = semi >= 0 ? line[(semi + 1)..].Trim() : "";
+            var match = Regex.Match(codePart, @"^(?:\d+\s+)?(code#-?\d+|\w+)(?:\s+(.*))?$");
             if (!match.Success) throw new InvalidDataException("Malformed instruction: " + line);
-            logical.Add(new Logical(match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value));
+            logical.Add(new Logical(match.Groups[1].Value, match.Groups[2].Value.Trim(), commentPart));
         }
+
         var raw = new List<Instr>();
         var positions = new List<int>();
-        foreach (var instruction in logical)
+        var switchTargetsByLogical = new Dictionary<int, (string[] Targets, int? Padding)>();
+
+        foreach (var (instruction, logicalIndex) in logical.Select((ins, idx) => (ins, idx)))
         {
             positions.Add(raw.Count);
             if (!codes.TryGetValue(instruction.Name, out var code))
@@ -136,29 +244,33 @@ public static class PatchTextAssembly
                 if (!instruction.Name.StartsWith("code#", StringComparison.Ordinal) || !int.TryParse(instruction.Name[5..], out code))
                     throw new InvalidDataException("Unknown instruction: " + instruction.Name);
             }
-            var operand = instruction.Operand.StartsWith('L') ? 0 : instruction.Operand.Length == 0 ? 0 : Integer(instruction.Operand);
-            raw.Add(new Instr { Code = code, Operand = operand });
+
             if (instruction.Name is "Ldc_I8" or "Ldc_R8")
             {
-                var encoded = Regex.Match(instruction.Comment, @"bits64=0x([0-9a-fA-F]{16})\b");
-                long bits;
-                if (encoded.Success) bits = unchecked((long)ulong.Parse(encoded.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
-                else
-                {
-                    var value = Regex.Match(instruction.Comment, @"^=\s*(\S+)");
-                    if (!value.Success) throw new InvalidDataException(instruction.Name + " requires bits64 or a value annotation.");
-                    bits = instruction.Name == "Ldc_I8" ? long.Parse(value.Groups[1].Value, CultureInfo.InvariantCulture)
-                        : BitConverter.DoubleToInt64Bits(double.Parse(value.Groups[1].Value, CultureInfo.InvariantCulture));
-                }
+                var (primaryOperand, bits) = ParseWideConstant(instruction);
+                raw.Add(new Instr { Code = code, Operand = primaryOperand });
                 raw.Add(new Instr { Code = (int)bits, Operand = (int)(bits >> 32) });
+            }
+            else if (instruction.Name == "Ldc_R4")
+            {
+                raw.Add(new Instr { Code = code, Operand = ParseFloat32Operand(instruction.Operand) });
             }
             else if (instruction.Name == "Switch")
             {
-                if (operand < 0 || operand > 2_000_000) throw new InvalidDataException("Invalid Switch count.");
-                for (var slot = 0; slot < (operand + 1) / 2; slot++) raw.Add(new Instr());
+                var (targets, padding) = ParseSwitchOperand(instruction);
+                if (targets.Length > 2_000_000) throw new InvalidDataException("Invalid Switch count.");
+                switchTargetsByLogical[logicalIndex] = (targets, padding);
+                raw.Add(new Instr { Code = code, Operand = targets.Length });
+                for (var slot = 0; slot < (targets.Length + 1) / 2; slot++) raw.Add(new Instr());
+            }
+            else
+            {
+                var operand = instruction.Operand.StartsWith('L') ? 0 : instruction.Operand.Length == 0 ? 0 : Integer(instruction.Operand);
+                raw.Add(new Instr { Code = code, Operand = operand });
             }
         }
         positions.Add(raw.Count);
+
         int Bound(string value, bool end = false)
         {
             if (value.StartsWith('L'))
@@ -169,13 +281,20 @@ public static class PatchTextAssembly
             if (end && value == "-1") return -1;
             return Integer(value);
         }
+
         for (var i = 0; i < logical.Count; i++)
         {
             var instruction = logical[i]; var position = positions[i];
             if (Branches.Contains(instruction.Name) || instruction.Name == "Leave")
             {
-                var annotated = Regex.Match(instruction.Comment, @"(?:->|→)\s*(L\d+)");
-                var target = instruction.Operand.StartsWith('L') ? instruction.Operand : annotated.Success ? annotated.Groups[1].Value : null;
+                string? target = null;
+                if (instruction.Operand.StartsWith('L'))
+                    target = instruction.Operand;
+                else
+                {
+                    var annotated = Regex.Match(instruction.Comment, @"(?:->|→)\s*(L\d+)");
+                    if (annotated.Success) target = annotated.Groups[1].Value;
+                }
                 if (target is not null)
                 {
                     var absolute = Bound(target);
@@ -184,24 +303,22 @@ public static class PatchTextAssembly
             }
             else if (instruction.Name == "Switch")
             {
-                var match = Regex.Match(instruction.Comment, @"(?:->|→)\s*\[([^\]]*)\]");
-                var targets = match.Success ? match.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) : [];
-                var count = raw[position].Operand;
-                if (targets.Length != count) throw new InvalidDataException("Switch target count does not match its operand.");
+                var (targets, padding) = switchTargetsByLogical[i];
+                var count = targets.Length;
                 for (var n = 0; n < count; n++)
                 {
                     var index = position + 1 + n / 2; var slot = raw[index];
                     if (n % 2 == 0) slot.Code = Bound(targets[n]) - position; else slot.Operand = Bound(targets[n]) - position;
                     raw[index] = slot;
                 }
-                var padding = Regex.Match(instruction.Comment, @"padding=0x([0-9a-fA-F]{8})\b");
-                if (count % 2 != 0 && padding.Success)
+                if (count % 2 != 0 && padding is { } padValue)
                 {
                     var index = position + (count + 1) / 2; var slot = raw[index];
-                    slot.Operand = unchecked((int)uint.Parse(padding.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)); raw[index] = slot;
+                    slot.Operand = padValue; raw[index] = slot;
                 }
             }
         }
+
         var method = new IFixMethod { Id = id, Code = raw };
         foreach (var line in handlers)
         {
@@ -227,6 +344,96 @@ public static class PatchTextAssembly
             });
         }
         return method;
+    }
+
+    private static (int PrimaryOperand, long Bits) ParseWideConstant(Logical instruction)
+    {
+        var opText = instruction.Operand;
+        if (string.IsNullOrWhiteSpace(opText))
+            throw new InvalidDataException($"{instruction.Name} requires an operand value.");
+
+        // Backward-compatible legacy comment form: `Ldc_I8 0 ; bits64=0x...` or `Ldc_I8 0 ; = -123`
+        var legacyBits = Regex.Match(instruction.Comment, @"bits64=0x([0-9a-fA-F]{16})\b");
+        if (legacyBits.Success)
+        {
+            var bits = unchecked((long)ulong.Parse(legacyBits.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+            return (Integer(opText), bits);
+        }
+        var legacyVal = Regex.Match(instruction.Comment, @"^=\s*(\S+)");
+        if (legacyVal.Success)
+        {
+            var bits = instruction.Name == "Ldc_I8"
+                ? long.Parse(legacyVal.Groups[1].Value, CultureInfo.InvariantCulture)
+                : BitConverter.DoubleToInt64Bits(double.Parse(legacyVal.Groups[1].Value, CultureInfo.InvariantCulture));
+            return (Integer(opText), bits);
+        }
+
+        // First-class operand form: `<value>` or `bits64:0x<16hex>`, optionally followed by `raw=0x<8hex>`
+        int primary = 0;
+        var rawMatch = Regex.Match(opText, @"\s+raw=0x([0-9a-fA-F]{8})$");
+        if (rawMatch.Success)
+        {
+            primary = unchecked((int)uint.Parse(rawMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+            opText = opText[..rawMatch.Index].Trim();
+        }
+
+        var bitsMatch = Regex.Match(opText, @"^bits64:0x([0-9a-fA-F]{16})$");
+        if (bitsMatch.Success)
+            return (primary, unchecked((long)ulong.Parse(bitsMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
+
+        if (instruction.Name == "Ldc_I8")
+        {
+            var value = opText.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? unchecked((long)ulong.Parse(opText[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture))
+                : long.Parse(opText, CultureInfo.InvariantCulture);
+            return (primary, value);
+        }
+        else
+        {
+            var value = double.Parse(opText, CultureInfo.InvariantCulture);
+            return (primary, BitConverter.DoubleToInt64Bits(value));
+        }
+    }
+
+    private static int ParseFloat32Operand(string operand)
+    {
+        if (operand.Length == 0) return 0;
+        if ((operand.EndsWith('f') || operand.EndsWith('F')) && !operand.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return BitConverter.SingleToInt32Bits(float.Parse(operand[..^1], CultureInfo.InvariantCulture));
+        return Integer(operand);
+    }
+
+    private static (string[] Targets, int? Padding) ParseSwitchOperand(Logical instruction)
+    {
+        var opText = instruction.Operand;
+        if (opText.StartsWith('['))
+        {
+            // First-class syntax: `[L0010, L0020]` optionally followed by `pad=0x12345678`
+            var m = Regex.Match(opText, @"^\[([^\]]*)\](?:\s+pad=0x([0-9a-fA-F]{8}))?$");
+            if (!m.Success)
+                throw new InvalidDataException("Malformed Switch target list: " + opText);
+            var targets = m.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            int? pad = m.Groups[2].Success
+                ? unchecked((int)uint.Parse(m.Groups[2].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture))
+                : null;
+            return (targets, pad);
+        }
+
+        // Legacy syntax: `Switch <count> ; -> [L0010, L0020] padding=0x...`
+        var count = opText.Length == 0 ? 0 : Integer(opText);
+        if (count < 0 || count > 2_000_000) throw new InvalidDataException("Invalid Switch count.");
+        if (count == 0) return ([], null);
+        var commentMatch = Regex.Match(instruction.Comment, @"(?:->|→)\s*\[([^\]]*)\]");
+        var legacyTargets = commentMatch.Success
+            ? commentMatch.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            : [];
+        if (legacyTargets.Length != count)
+            throw new InvalidDataException("Switch target count does not match its operand.");
+        var padMatch = Regex.Match(instruction.Comment, @"padding=0x([0-9a-fA-F]{8})\b");
+        int? legacyPad = padMatch.Success
+            ? unchecked((int)uint.Parse(padMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture))
+            : null;
+        return (legacyTargets, legacyPad);
     }
 
     private static int Integer(string value) => value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)

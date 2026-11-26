@@ -59,7 +59,7 @@ public sealed class TextAssemblyBoundaryTests
     [InlineData("unexpected preamble")]
     [InlineData(".method #0\n???")]
     [InlineData(".method #0\nL0001:\nL0001:\nRet 0")]
-    [InlineData(".method #0\nStackSpace 1\nLdc_I8 0\nRet 0")]
+    [InlineData(".method #0\nStackSpace 1\nLdc_I8\nRet 0")]
     [InlineData(".method #0\nStackSpace 1\nSwitch -1\nRet 0")]
     [InlineData(".method #0\nStackSpace 1\nSwitch 1 ; -> []\nRet 0")]
     [InlineData(".method #0\n.eh invalid region\nRet 0")]

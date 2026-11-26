@@ -7,11 +7,10 @@
 
 | 测试项目 | 主要范围 |
 | --- | --- |
-| [Core](IFixPatch.Core/tests/IFixPatch.Core.Tests.csproj) | 二进制与 IR/IL 往返、校验、位模式、元数据解析 |
-| [Decompiler](IFixPatch.Decompiler/tests/IFixPatch.Decompiler.Tests.csproj) | 合成程序集执行、VM 虚派发、静态状态、旁表诊断 |
-| [Recompiler](IFixPatch.Recompiler/tests/IFixPatch.Recompiler.Tests.csproj) | 命令退出码、输入诊断、装配与原输出保护 |
-| [SourceBuilder.Core](IFixPatch.SourceBuilder.Core/tests/IFixPatch.SourceBuilder.Core.Tests.csproj) | 注入布局、目标身份、移植、prepared 哈希与 manifest |
-| [SourceBuilder](IFixPatch.SourceBuilder/tests/IFixPatch.SourceBuilder.Tests.csproj) | 命令诊断、离线验证、生成溯源与失败输出保护 |
+| [Core](IFixPatch.Core/tests/IFixPatch.Core.Tests.csproj) | 二进制与 IR/IL 往返、校验、VM 风险、Loader 审计、补丁对比、位模式与元数据解析 |
+| [Decompile](IFixPatch.Decompile/tests/IFixPatch.Decompile.Tests.csproj) | 合成程序集执行、VM 虚派发、栈模拟、静态状态、旁表诊断 |
+| [Build](IFixPatch.Build/tests/IFixPatch.Build.Tests.csproj) | 目标发现与缓存、注入布局、目标身份、移植、RVA/字段初始化、prepared 哈希与 manifest |
+| [Cli](IFixPatch.Cli/tests/IFixPatch.Cli.Tests.csproj) | `target` / `patch` / `source` 命令诊断、离线验证、打包溯源、装配与原输出保护 |
 
 ```bash
 dotnet test IFixPatchTools.slnx -c Release
@@ -20,7 +19,7 @@ dotnet test IFixPatchTools.slnx -c Release
 dotnet test IFixPatch.Core/tests/IFixPatch.Core.Tests.csproj -c Release
 ```
 
-解决方案包含五个常规程序集及其测试；需要上游源码的 InjectFix 适配器仍按需构建。
+解决方案包含四个常规程序集（`Core`、`Decompile`、`Build`、`Cli`）及其测试；需要上游源码的 `tools/InjectFix.Cli` 适配器仍按需构建。
 测试使用临时自建输入，不依赖上游 checkout 或现有生成产物。生产项目排除其 `tests/` 下的源码和资源，
 测试框架只供测试项目引用。测试项目的依赖版本统一放在 `Directory.Build.targets`。
 
@@ -51,7 +50,7 @@ dotnet test IFixPatch.Core/tests/IFixPatch.Core.Tests.csproj -c Release
 
 - 新功能使用 `feat`，缺陷修复使用 `fix`。
 - 其他常用类型：`docs`、`refactor`、`perf`、`test`、`build`、`ci`、`chore`、`style`、`revert`。
-- scope 可使用 `core`、`decompiler`、`recompiler`、`sourcebuilder` 等受影响的模块名。
+- scope 可使用 `core`、`decompile`、`build`、`cli` 等受影响的模块名。
 - description 简洁说明实际变更；有正文或页脚时，以空行分隔。
 - 不兼容变更使用 `!` 或 `BREAKING CHANGE: <说明>` 页脚，并说明迁移方式。
 

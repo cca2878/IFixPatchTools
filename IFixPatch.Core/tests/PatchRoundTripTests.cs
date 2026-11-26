@@ -69,7 +69,7 @@ public sealed class PatchRoundTripTests
         var text = PatchTextAssembly.Disassemble(patch, map);
         var rebuilt = PatchTextAssembly.Assemble(text, patch, map);
 
-        Assert.Contains("bits64=0x" + hexadecimal, text);
+        Assert.Contains("0x" + hexadecimal, text);
         Assert.Equal(PatchWriter.WriteToBytes(patch), PatchWriter.WriteToBytes(rebuilt));
     }
 
@@ -99,7 +99,7 @@ public sealed class PatchRoundTripTests
         Assert.Empty(PatchValidation.Validate(patch, map));
 
         var text = PatchTextAssembly.Disassemble(patch, map);
-        Assert.Contains("padding=0xDEADBEEF", text);
+        Assert.Contains("pad=0xDEADBEEF", text);
         Assert.Equal(PatchWriter.WriteToBytes(patch), PatchWriter.WriteToBytes(PatchTextAssembly.Assemble(text, patch, map)));
     }
 

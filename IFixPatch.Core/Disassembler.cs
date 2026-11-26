@@ -24,6 +24,7 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
         public int Index;
         public string Mnemonic = "";
         public int Operand;
+        public string? OperandText;
         public int Consumed = 1;
         public string Annot = "";
     }
@@ -88,7 +89,8 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
         foreach (var line in lines)
         {
             if (labels.Contains(line.Index)) sb.Append($"  L{line.Index:0000}:\n");
-            sb.Append($"    {line.Index,5:0000}  {line.Mnemonic,-14} {line.Operand,10}");
+            var operand = line.OperandText ?? line.Operand.ToString(CultureInfo.InvariantCulture);
+            sb.Append($"    {line.Index,5:0000}  {line.Mnemonic,-14} {operand,10}");
             if (line.Annot.Length > 0) sb.Append($"   ; {line.Annot}");
             sb.Append('\n');
         }
@@ -118,13 +120,31 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
             {
                 var slot = code[i + 1];
                 long bits = (uint)slot.Code | ((long)slot.Operand << 32);
-                line.Annot = $"bits64=0x{unchecked((ulong)bits):X16} value=" + (mn == "Ldc_I8" ? bits.ToString(CultureInfo.InvariantCulture) : BitConverter.Int64BitsToDouble(bits).ToString("R", CultureInfo.InvariantCulture));
+                string primary;
+                if (mn == "Ldc_I8")
+                {
+                    primary = bits.ToString(CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    var d = BitConverter.Int64BitsToDouble(bits);
+                    var g17 = d.ToString("G17", CultureInfo.InvariantCulture);
+                    primary = !double.IsNaN(d) && !double.IsInfinity(d) &&
+                              double.TryParse(g17, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
+                              BitConverter.DoubleToInt64Bits(parsed) == bits
+                        ? g17
+                        : $"bits64:0x{unchecked((ulong)bits):X16}";
+                }
+                if (ins.Operand != 0)
+                    primary += $" raw=0x{unchecked((uint)ins.Operand):X8}";
+                line.OperandText = primary;
+                line.Annot = $"0x{unchecked((ulong)bits):X16}";
                 line.Consumed = 2;
             }
         }
         else if (mn == "Ldc_R4")
         {
-            line.Annot = $"= {BitConverter.Int32BitsToSingle(ins.Operand)}";
+            line.Annot = $"= {BitConverter.Int32BitsToSingle(ins.Operand).ToString(CultureInfo.InvariantCulture)}";
         }
         else if (mn == "Ldstr")
         {
@@ -146,10 +166,15 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
                 if (targets.Count < n) targets.Add(slot.Operand);
             }
             var abs = targets.Select(t => i + t).ToList();
-            foreach (var t in abs) labels.Add(t);
-            line.Annot = $"{n} cases → [{string.Join(", ", abs.Select(t => $"L{t:0000}"))}]";
+            foreach (var t in abs)
+                if (t >= 0) labels.Add(t);
+            var targetList = string.Join(", ", abs.Select(t => t >= 0 ? $"L{t:0000}" : t.ToString(CultureInfo.InvariantCulture)));
+            var operandText = $"[{targetList}]";
+            if (n % 2 != 0 && code[i + slots].Operand != 0)
+                operandText += $" pad=0x{unchecked((uint)code[i + slots].Operand):X8}";
+            line.OperandText = operandText;
+            line.Annot = $"{n} cases";
             line.Consumed = 1 + slots;
-            if (n % 2 != 0) line.Annot += $" padding=0x{unchecked((uint)code[i + slots].Operand):X8}";
         }
         else if (CallFamily.Contains(mn))
         {
@@ -192,14 +217,21 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
         }
         else if (mn == "Leave")
         {
-            labels.Add(ins.Operand);
-            line.Annot = $"→ L{ins.Operand:0000} (abs)";
+            if (ins.Operand >= 0)
+            {
+                labels.Add(ins.Operand);
+                line.OperandText = $"L{ins.Operand:0000}";
+            }
+            line.Annot = "abs";
         }
         else if (RelBranch.Contains(mn))
         {
             int target = i + ins.Operand;
-            labels.Add(target);
-            line.Annot = $"→ L{target:0000}";
+            if (target >= 0)
+            {
+                labels.Add(target);
+                line.OperandText = $"L{target:0000}";
+            }
         }
         return line;
     }
@@ -246,5 +278,25 @@ public sealed class Disassembler(PatchFile p, OpCodeMap map)
     }
 
     public static string Escape(string s) =>
-        s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r");
+        s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
+
+    public static string Unescape(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (s[i] != '\\') { sb.Append(s[i]); continue; }
+            if (i + 1 >= s.Length) throw new InvalidDataException("Unterminated escape sequence in string literal.");
+            sb.Append(s[++i] switch
+            {
+                '\\' => '\\',
+                '"' => '"',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                var other => throw new InvalidDataException($"Unsupported escape sequence \\{other} in string literal."),
+            });
+        }
+        return sb.ToString();
+    }
 }

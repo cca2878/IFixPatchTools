@@ -3,6 +3,8 @@
 **/publish/
 **/publish-single/
 **/.work/
+**/.ifix-cache/
+**/.pack-work/
 .vs/
 *.user
 /artifacts/

@@ -1,0 +1,16 @@
+# IFixPatch.Build
+
+InjectFix C# 源码到补丁的正向构建纯库（依赖 `IFixPatch.Core` 与 `Mono.Cecil`，无 CLI/控制台耦合）。
+
+## 核心入口
+
+- `TargetResolver` — 支持直接传入 `DummyDll/` 目录（按类型自动发现 `IFix.Core` 与注入目标程序集）、`target.json`/`profile.json` 或 `prepared-profile.json`，并提供内容寻址自动缓存
+- `AssemblyPreparer` — 生成 `clean-shell`、`compile-ref`（含同名事件字段保护、参数名归一化、`<>iFixBaseProxy_*` 别名、框架类型对齐）、目录与 `injection-layout.json`
+- `TargetInspector` — 查询方法/槽位/字段/桥接口/委托包装，生成 C# 补丁脚手架
+- `BuildPipeline` — Roslyn 编译、实现图校验、非 `Int32` 原始实例字段零值初始化、RVA 数组降级、`BodyGrafter` 嫁接与栈/规模/EH 审计
+- `PatchGenerator` / `PatchPacker` / `BuildPatchVerifier` / `BuildReportDiff` — 适配器构建、补丁生成、全量增量打包与报告对比
+
+详细能力边界与工程实践见：
+- [docs/Capabilities.md](docs/Capabilities.md)
+- [docs/Practices.md](docs/Practices.md)
+- [docs/Samples.md](docs/Samples.md)

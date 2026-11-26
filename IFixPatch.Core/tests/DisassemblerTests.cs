@@ -191,8 +191,8 @@ public sealed class DisassemblerTests
 
         var text = new Disassembler(new PatchFile(), Map()).Format(method);
 
-        Assert.Contains("→ L0003\n", text);
-        Assert.Contains("→ L0003 (abs)", text);
+        Assert.Contains("Br                  L0003\n", text);
+        Assert.Contains("Leave               L0003   ; abs", text);
         Assert.Contains("L0003:", text);
     }
 

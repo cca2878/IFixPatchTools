@@ -1,4 +1,4 @@
-# SourceBuilder 模板
+# C# 源码构建模板
 
 本例展示实例目标、显式 `this` 参数和静态 helper 的布局。目标契约为自定义类型：
 
@@ -14,11 +14,7 @@ namespace Example
 ```
 
 本目录只提供 replacement 源码和配置，不包含注入后的目标程序集或 IFix runtime。
-仅编译上述类不会产生工具所需的 IDMAP 和 wrapper；目标工程需先完成 InjectFix 注入。
-将同版本元数据及依赖放入仓库根目录的 `inputs/DummyDll/` 后，
-按 [SourceBuilder 工作流](../../IFixPatch.SourceBuilder/README.md#快速开始) 执行。
+将同版本 `DummyDll/` 放到本地目录后，可直接用 `ifixpatch source pack <DummyDll目录> samples/sourcebuilder/patch.json -o out.patch.bytes` 构建，或通过 `profile.json` 显式指定目标程序集与 `knownPatchPath`。
 
-使用其他目标时，修改 `profile.json` 的输入路径，从 `catalog.json` 取得目标签名，
-并同步修改 `patch.json` 和 `PatchImpl.cs`。配置路径相对各自 JSON 文件解析。
-
+详见 [IFixPatch.Build 文档](../../IFixPatch.Build/README.md) 与 [IFixPatch.Cli 命令参考](../../IFixPatch.Cli/README.md)。
 无需目标程序集的可运行示例见 [roundtrip](../roundtrip/README.md)。

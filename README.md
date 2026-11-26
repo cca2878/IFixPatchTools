@@ -1,71 +1,74 @@
 # IFixPatchTools
 
-[InjectFix](https://github.com/Tencent/InjectFix) 热更新补丁的解析、反编译、重建与源码构建工具，基于 .NET 10。
+[InjectFix](https://github.com/Tencent/InjectFix) 热更新补丁的分析、反编译、底层重建与 C# 源码构建工具集，基于 .NET 10。
 
-## 项目
+## 项目结构
 
-| 项目 | 用途 |
-| --- | --- |
-| `IFixPatch.Core` | 二进制读写、元数据解析、中间表示（IR）与校验 |
-| `IFixPatch.Decompiler` | `info`、`disasm`、`export`、`decompile` |
-| `IFixPatch.Recompiler` | `assemble`、`repatch`、`validate` |
-| `IFixPatch.SourceBuilder.Core` | 源码编译、方法体移植与版本适配 |
-| `IFixPatch.SourceBuilder` | `prepare`、`build`、`adapter`、`generate`、`verify` |
+核心逻辑按领域拆为 3 个纯库，命令行统一由单一工具 `IFixPatch.Cli`（`ifixpatch`）封装：
 
-`patch.ir.json` 保存补丁的结构及 opcode 映射；`patch.il` 是用于编辑方法体的文本表示，
-装配时需要 `--base` 提供其余侧表。
+| 项目 | 类型 | 用途 |
+| --- | --- | --- |
+| `IFixPatch.Core` | 纯库 | 补丁二进制读写、元数据解析、`PatchVerifier`、`PatchHazardCheck`、`PatchMetadataAudit`、`PatchDiff`、`PatchDocument`（`.ir.json`）与 `PatchTextAssembly`（`.il`） |
+| `IFixPatch.Decompile` | 纯库 | VM→CIL 转译与 C# 反编译（`ILTranspiler`、`PatchDecompiler`） |
+| `IFixPatch.Build` | 纯库 | 宿主 `DummyDll` 自动发现与缓存（`TargetResolver`）、准备与归一化、Roslyn 编译与嫁接、规模与栈审计、脚手架、适配驱动与增量打包（`PatchPacker`） |
+| `IFixPatch.Cli` | CLI (`ifixpatch`) | 统一命令行封装，分 `target` / `patch` / `source` 三组子命令 |
+| `tools/InjectFix.Cli` | 适配工程 | 版本匹配的 InjectFix 补丁生成适配器（需 `vendor/InjectFix` 或 `--injectfix-root`） |
 
-## 构建
+两条构建路径正交分工、在 `patch verify` 汇合：
+- **补丁级无损重建（`patch` 组）**：`patch.bytes ↔ .il / .ir.json`，字节级可控，适用于修改已有补丁；`.il` 支持一等标签/宽常量/Switch 操作数、按方法局部反汇编与可编辑 `.intern_strings`。
+- **C# 源码正向构建（`source` 组）**：`*.cs + patch.json + DummyDll → patch.bytes`，适用于编写新补丁与静态安全审计。
+- **`patch decompile`**：面向阅读与分析的启发式 C# 反编译输出。
 
-安装 [.NET 10 SDK](https://dotnet.microsoft.com/download)。以下命令均在仓库根目录执行：
+## 构建与测试
 
-```bash
-dotnet build IFixPatch.Decompiler -c Release
-dotnet build IFixPatch.Recompiler -c Release
-dotnet build IFixPatch.SourceBuilder -c Release
-```
-
-SourceBuilder 生成补丁还需要目标版本的元数据和指定版本的 InjectFix 源码，
-见 [SourceBuilder 使用说明](IFixPatch.SourceBuilder/README.md)。
-
-各程序集的单元测试位于各自的 `tests/` 子目录，统一执行：
+安装 [.NET 10 SDK](https://dotnet.microsoft.com/download)，在仓库根目录执行：
 
 ```bash
+dotnet build IFixPatchTools.slnx -c Release
 dotnet test IFixPatchTools.slnx -c Release
 ```
 
-测试使用自建输入，无需游戏文件或 InjectFix 源码；详细范围见 [贡献说明](CONTRIBUTING.md#构建与验证)。
+打包为全局/本地 `dotnet tool`（命令名 `ifixpatch`）：
+
+```bash
+dotnet pack IFixPatch.Cli -c Release
+```
 
 ## 快速开始
 
-不需要游戏文件的示例见 [samples/roundtrip](samples/roundtrip/README.md)。
-分析实际补丁时，自行提供 `patch.bytes` 和同版本的 `DummyDll`：
+无需游戏文件的往返示例见 [samples/roundtrip](samples/roundtrip/README.md)。
+日常操作支持直接传入 `DummyDll/` 目录作为 `--target` / `<target>`（自动发现 `IFix.Core` 与注入目标并缓存准备产物），也可传入 `target.json`/`profile.json` 或 `prepared-profile.json`：
 
 ```bash
-dotnet run -c Release --project IFixPatch.Decompiler -- info patch.bytes --dummy-dll DummyDll
-dotnet run -c Release --project IFixPatch.Decompiler -- decompile patch.bytes --dummy-dll DummyDll -o decompiled.cs
+# 1. 宿主元数据查询
+dotnet run -c Release --project IFixPatch.Cli -- target inspect DummyDll --methods Compute
 
-# 未修改的 IR 往返应与输入逐字节一致。
-dotnet run -c Release --project IFixPatch.Decompiler -- export patch.bytes --dummy-dll DummyDll -o patch.ir.json
-dotnet run -c Release --project IFixPatch.Recompiler -- validate patch.ir.json
-dotnet run -c Release --project IFixPatch.Recompiler -- repatch --ir patch.ir.json -o patch.rebuilt.bytes
-cmp patch.rebuilt.bytes patch.bytes
+# 2. 补丁分析、离线验证与反编译
+dotnet run -c Release --project IFixPatch.Cli -- patch info patch.bytes --target DummyDll
+dotnet run -c Release --project IFixPatch.Cli -- patch verify patch.bytes --target DummyDll --json
+dotnet run -c Release --project IFixPatch.Cli -- patch decompile patch.bytes --target DummyDll -o decompiled.cs
+dotnet run -c Release --project IFixPatch.Cli -- patch diff old.bytes new.bytes --target DummyDll
 
-# 未修改的 IL 文本往返。
-dotnet run -c Release --project IFixPatch.Decompiler -- disasm patch.bytes --dummy-dll DummyDll -o patch.il
-dotnet run -c Release --project IFixPatch.Recompiler -- assemble patch.il --base patch.bytes --dummy-dll DummyDll -o patch.assembled.bytes
-cmp patch.assembled.bytes patch.bytes
+# 3. 补丁级无损往返（.ir.json 与 .il）
+dotnet run -c Release --project IFixPatch.Cli -- patch export patch.bytes --target DummyDll -o patch.ir.json
+dotnet run -c Release --project IFixPatch.Cli -- patch validate patch.ir.json
+dotnet run -c Release --project IFixPatch.Cli -- patch repatch --ir patch.ir.json -o patch.rebuilt.bytes
+
+dotnet run -c Release --project IFixPatch.Cli -- patch disasm patch.bytes --target DummyDll --method 0 -o m0.il
+dotnet run -c Release --project IFixPatch.Cli -- patch assemble m0.il --base patch.bytes --target DummyDll -o patch.assembled.bytes
+
+# 4. C# 源码正向构建与验证
+dotnet run -c Release --project IFixPatch.Cli -- source scaffold DummyDll --signature "System.Int32 Example.Calculator::Compute()"
+dotnet run -c Release --project IFixPatch.Cli -- source pack DummyDll patch.json -o out.patch.bytes
 ```
-
-修改 IL 后应写入另一个输出文件，并重新检查解析结果和目标运行时行为；修改后的补丁不要求与原文件一致。
-字节往返和栈检查用于离线验证，不代表目标客户端已接受或执行补丁。
 
 ## 文档
 
-- [Decompiler](IFixPatch.Decompiler/README.md)：解析、反汇编、IR 导出与 C# 反编译。
-- [Recompiler](IFixPatch.Recompiler/README.md)：IR 重建与 IL 装配。
-- [SourceBuilder](IFixPatch.SourceBuilder/README.md)：从独立 C# 实现构建补丁。
-- [贡献说明](CONTRIBUTING.md)：验证要求与 Conventional Commits 提交规范。
+- [IFixPatch.Cli](IFixPatch.Cli/README.md)：统一 CLI `target` / `patch` / `source` 命令参考。
+- [IFixPatch.Core](IFixPatch.Core/README.md)：二进制模型、IR/IL 格式与离线审计库。
+- [IFixPatch.Decompile](IFixPatch.Decompile/README.md)：VM→CIL 转译与反编译库。
+- [IFixPatch.Build](IFixPatch.Build/README.md)：C# 源码构建库、能力矩阵与实践说明。
+- [贡献说明](CONTRIBUTING.md)：验证要求与提交规范。
 
 ## 许可证
 
