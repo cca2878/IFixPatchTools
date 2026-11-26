@@ -3,9 +3,8 @@ using Mono.Cecil;
 namespace IFixPatch.Build;
 
 /// <summary>
-/// 扫描闭合泛型类型在目标元数据签名中的引用，并记录出处。
-/// DummyDll 不包含原始方法体，因此未找到引用时只能给出警告。
-/// 找到元数据引用不保证对应成员的 AOT 实现或运行时调用可用。
+/// 扫描闭合泛型类型在目标元数据签名中的引用并记录出处。
+/// DummyDll 不包含原始方法体，因此未命中时仅发出警告；运行时 AOT 可用性需另行确认。
 /// </summary>
 internal static class GenericInstanceProbe
 {

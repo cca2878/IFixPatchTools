@@ -44,8 +44,8 @@ public static class TargetPropsWriter
     }
 
     /// <summary>
-    /// Best-effort write during <see cref="AssemblyPreparer.Prepare"/> (skips silently if the target
-    /// framework reference assembly pack is unavailable in the current environment).
+    /// Best-effort write during <see cref="AssemblyPreparer.Prepare(TargetProfile, string, string)"/>
+    /// (skips silently if the target framework reference assembly pack is unavailable in the current environment).
     /// </summary>
     public static string? TryWrite(PreparedProfile prepared, string outputDirectory)
     {

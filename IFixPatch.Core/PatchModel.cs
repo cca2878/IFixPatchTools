@@ -106,7 +106,7 @@ public sealed class PatchFile
     /// <summary>是否完成所有布局区段的解析。缺少接口方法数元数据时会在匿名类接口表处停止。</summary>
     public bool FullyParsed;
 
-    /// <summary>解析结束后未消费的字节数；结合 FullyParsed 检查布局，0 不保证内容语义正确。</summary>
+    /// <summary>解析结束后未消费的字节数，结合 FullyParsed 验证二进制布局对齐。</summary>
     public long TrailingBytes;
     public string? ParseNote;
 

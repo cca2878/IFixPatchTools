@@ -30,22 +30,26 @@ dotnet run --no-build -c Release --project IFixPatch.Cli -- \
 | --- | --- |
 | 元数据中找到类型或签名 | 存在元数据引用 |
 | 找到同版本 Native 实现或 AOT 实例 | 具备进一步核对调用的依据 |
-| 补丁离线生成并通过 `verify` | 通过工具当前的结构检查 |
-| 客户端实际执行相应路径 | 该版本、该调用场景已通过运行验证 |
+| 补丁离线生成并通过 `patch verify` | 通过工具的静态结构、轮转与风险检查 |
+| 客户端实际执行相应路径 | 该版本与调用场景已完成运行时验证 |
 
-样例源码中出现过某 API 不等于已运行验证；扫描没有找到也不等于不可用。
 泛型类型与方法还需核对 AOT 实例，见 [泛型引用证据](Capabilities.md#泛型引用证据)。
 格式化数值时应显式考虑区域设置和分隔符；使用 `InvariantCulture` 等 API 前，
 同样需要检查它在目标运行时是否可用。
 
 ## 组织源码
 
-`sources` 可使用通配并跨静态类型调用 helper。`**/*.cs` 会包含递归目录下的全部 `.cs`，
-补丁目录中不要混入 `obj/`、`bin/` 或不参与编译的文件。
-源码按稳定顺序展开，helper 按调用关系收集；改动文件组织后仍应重新检查补丁结果。
+推荐直接使用标准 C# `.csproj` 组织补丁工程：
 
-`generate` 会核对构建报告中记录的每个源文件的 SHA-256。
-源码改变后必须重新 `build`，否则会收到 `Patch source changed after build` 错误。
+- 在 `.csproj` 中加入 `<Import Project="$(IFixTargetProps)" Condition="'$(IFixTargetProps)' != ''" />`，即可复用 `target prepare` 产出的 `compile-ref`、`DummyDll`、`net471` 契约与 `IFixPatch.Annotations`。
+- 用 `[PatchTarget(typeof(T), nameof(T.M))]` 声明替换入口、`[PatchExtension(typeof(T))]` 声明类型扩展；单程序集或多 `<ProjectReference>` 组合包可用 `Override = true`、`[assembly: PatchExclude(...)]` 与零转发的 `[assembly: PatchBind(...)]` 管理绑定。
+- 构建期字符串常量用 `<IFixConstant Include="Ns.Type.Member" Value="$(Prop)" />` 声明，并通过 `ifixpatch source compile/pack ... -p Prop=Value` 传入。
+- `IFixTarget.props` 默认在 `CoreCompile` 前按相对路径 Ordinal 排序 `@(Compile)` 并记录完整编译输入（含纯常量文件）。
+
+清单模式（`patch.json`）继续支持：`sources` 与 `excludeSources` 支持相对路径及绝对路径通配，按稳定顺序展开；不要在源码目录中混入 `obj/`、`bin/` 或无关文件。
+
+`source generate` 会核对构建报告中记录的每个源文件的 SHA-256。
+源码改变后必须重新 `source compile`，否则会收到 `Patch source changed after build` 错误。
 
 ## 规模与运行验证
 

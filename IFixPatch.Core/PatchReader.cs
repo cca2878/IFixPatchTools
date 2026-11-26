@@ -164,7 +164,7 @@ public sealed class PatchReader(Stream s, IMetadataSource? types = null)
             p.NewClasses.Add(_r.ReadString());
 
         p.FullyParsed = true;
-        // 剩余字节可提示布局错位或附加数据；恰好到达 EOF 不证明补丁语义正确。
+        // 记录未消费的尾随字节数，供校验阶段检测布局错位或附加数据。
         var stream = _r.BaseStream;
         if (stream.CanSeek)
         {

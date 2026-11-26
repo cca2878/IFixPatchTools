@@ -19,7 +19,7 @@ internal static class PatchCommands
 
     public static Command Build(Action<int> setExit)
     {
-        var group = new Command("patch", "Inspect, verify, diff, decompile, disassemble, assemble, and rebuild *.patch.bytes");
+        var group = new Command("patch", "Inspect, verify, diff, merge, decompile, disassemble, assemble, and rebuild *.patch.bytes");
         group.AddCommand(BuildInfo(setExit));
         group.AddCommand(BuildVerify(setExit));
         group.AddCommand(BuildDiff(setExit));

@@ -6,20 +6,19 @@
 
 ## 支持
 
-- 普通同步 replacement 方法：局部变量、分支和异常表。
+- 普通同步 replacement 方法：局部变量、分支和异常表；支持标准 C# `.csproj`（`IFixTarget.props`、`[PatchTarget]`、`[assembly: PatchBind]`、`[PatchExtension]`、`[assembly: PatchExclude]`、`<ProjectReference>`、`<IFixConstant>` 与 `-p/--property`）及 `patch.json` 两种输入。
 - 目标与外部程序集成员的引用重绑定。
-- 补丁内部 helper：静态、有方法体且不是构造函数；非泛型静态 helper 通过 `process_cfg` 第 2 段登记为 `CallType.Internal`，**补丁自有泛型静态 helper（非泛型声明类上）在移植前按闭合调用实参自动单态化**（含嵌套泛型 helper 递归展开与无限递归膨胀拦截），均不占 fix list 和 IDMAP slot。
-- 闭合泛型类型上的成员，以及作为 extern 引用的泛型方法实例。
-  `writeMethod` 会保存方法泛型实参；调用可用性仍需核对目标 AOT 实现。
-- 多文件、`partial` 和跨静态类型的 helper。
+- 补丁内部 helper：静态、有方法体且不是构造函数；非泛型静态 helper 通过 `process_cfg` 第 2 段登记为 `CallType.Internal`，补丁自有泛型静态 helper（非泛型声明类上）在移植前按闭合调用实参自动单态化（含嵌套泛型 helper 递归展开与无限递归膨胀拦截），均不占 fix list 和 IDMAP slot。
+- 闭合泛型类型上的成员，以及作为 extern 引用的泛型方法实例（`writeMethod` 保存方法泛型实参；AOT 可用性需核对目标运行时）。
+- 多文件、`partial`、跨静态类型以及跨 `<ProjectReference>` 组件程序集的 helper 与类型图移植。
 - 可达的非泛型引用类型、实例成员、静态状态、自动属性、捕获闭包和 iterator。
   新类可直接继承 object，或继承补丁自有的新引用类型。
-- `typeBindings` 显式绑定的目标新增字段、属性和方法；初始化按上游旁表机制生成。
+- `[PatchExtension]` 或 `typeBindings` 显式绑定的目标新增字段、属性和方法；初始化按上游旁表机制生成。
   运行时对象布局保持不变，已有构造函数不被修复。
 - 构建时检查目标已有接口与委托桥接（复用 `injection-layout.json` 缓存清单）；缺少对应契约时拒绝，不修改桥接器。
-- 原始类型与枚举的常量数组初始化（`new int[] { ... }` 等）：`build` 在移植前自动将编译器生成的 RVA 字段 + `RuntimeHelpers.InitializeArray` 降级为逐元素赋值，不引入 `<PrivateImplementationDetails>`。
-- 多维数组成员（如 `new T[r, c]` 及索引访问）的引用重绑定（AOT 可用性仍需核对目标运行时）。
-- 目标原生基类代理（`__iFixBaseProxy_*` / `<>iFixBaseProxy_*`）：在 `compile-ref` 中统一以 `__iFixBaseProxy_*` 暴露，`build` 核对 `injection-layout.json` 的 `BaseProxyMethods` 后改绑为对应原生外部调用。
+- 原始类型与枚举的常量数组初始化（`new int[] { ... }` 等）：`source compile` 在移植前自动将编译器生成的 RVA 字段 + `RuntimeHelpers.InitializeArray` 降级为逐元素赋值，不引入 `<PrivateImplementationDetails>`。
+- 多维数组成员（如 `new T[r, c]` 及索引访问）的引用重绑定（AOT 可用性需核对目标运行时）。
+- 目标原生基类代理（`__iFixBaseProxy_*` / `<>iFixBaseProxy_*`）：在 `compile-ref` 中统一以 `__iFixBaseProxy_*` 暴露，`source compile` 核对 `injection-layout.json` 的 `BaseProxyMethods` 后改绑为对应原生外部调用。
 - VM 风险静态检查：`source compile` 与 `patch verify` 拒绝 `finally` handler 内嵌套 `try...finally`（IFix VM 每帧单 `leavePoint` 会覆盖外层延续点）、`filter`/`fault` 块，以及上游 `VirtualMachine.Execute` 未实现的 17 个指令。
 
 ## 不支持的形态
@@ -38,8 +37,8 @@
 | 程序集注入、Unity 编辑器集成、目标运行时桥接生成 | 工具使用已有注入元数据；这些流程由上游提供 |
 
 闭合泛型字段的裸 `T` 可由上游替换，但嵌套形参不支持；方法签名会传声明类型作为上下文。
-上游通过 `AnonymousStorey` 表示新增引用类型，SourceBuilder 将可达类型图登记到 `process_cfg`。
-新增值类型也不在当前能力范围内。
+上游通过 `AnonymousStorey` 表示新增引用类型，`IFixPatch.Build` 将可达类型图登记到 `process_cfg`。
+新增值类型不在当前能力范围内。
 
 数组初始化是否使用 RVA 字段取决于编译器生成的 IL；`string[]` 等逐元素写入形式不受该限制。
 
@@ -52,31 +51,28 @@
    `实参 + 局部变量 + 运算栈`，以固定上游的 10240 槽位为基准。
    使用其他目标运行时时应核对其 `MAX_EVALUATION_STACK_SIZE`；当前工具不自动提取该值。
 
-| `manifest.limits` 字段 | 默认值 | 含义 |
+| `manifest.limits` / MSBuild 属性 | 默认值 | 含义 |
 | --- | --- | --- |
-| `evaluationStackLimit` | `10240` | 目标 VM `MAX_EVALUATION_STACK_SIZE` 槽位数，可按版本覆盖 |
-| `warnEvaluationStackPercent` | 25 | 有界链占共用求值栈的百分比，达到即 warn |
-| `failEvaluationStackPercent` | 80 | 同上，达到即 fail，为 extern 回调再入保留余量 |
-| `warnInstructionCount` | 3000 | 单方法指令数超过该值时 warn |
-| `warnHelperCount` | 128 | helper 数超过该值时 warn |
+| `evaluationStackLimit` / `IFixEvaluationStackLimit` | `10240` | 目标 VM `MAX_EVALUATION_STACK_SIZE` 槽位数，可按版本覆盖 |
+| `warnEvaluationStackPercent` / `IFixWarnEvaluationStackPercent` | 25 | 有界链占共用求值栈的百分比，达到即 warn |
+| `failEvaluationStackPercent` / `IFixFailEvaluationStackPercent` | 80 | 同上，达到即 fail，为 extern 回调再入保留余量 |
+| `warnInstructionCount` / `IFixWarnInstructionCount` | 3000 | 单方法指令数超过该值时 warn |
+| `warnHelperCount` / `IFixWarnHelperCount` | 128 | helper 数超过该值时 warn |
 
 helper 数和指令数是工具的警告阈值，不是 VM 硬限额。
 递归 helper 无法静态定界，工具对相应入口警告，并继续检查其他有界入口。
 类型图构建还会提示虚派发、委托回调、初始化及迭代器恢复未被直接调用链度量覆盖，
-并将 `chainBounded` 设为 false；该度量不构成运行时栈用量上界。
-`build` 遇 `fail` 返回 2，`generate` 拒绝继续生成。
-离线 `verify` 不检查运行时栈深度。
+并将 `chainBounded` 设为 false。
+`source compile` 遇 `fail` 返回 2，`source generate` 拒绝继续生成；离线 `patch verify` 不检查运行时栈深度。
 
 ## 泛型引用证据
 
 `GenericInstanceProbe` 扫描目标程序集的基类、接口、字段、方法签名、属性和事件：
 
-- 找到实例时，报告 `proven: true` 及元数据出处。这里的 `proven` 仅表示找到元数据引用，
-  不保证所有成员的 AOT 实现、反射解析和目标调用均可用。
-- 未找到时，报告 `proven: false` 并给出警告。DummyDll 没有原始方法体，
-  实例可能只出现在方法体中，不能据此判定不存在。
+- 找到实例时，报告 `proven: true` 及元数据出处（表示目标元数据中存在该泛型签名引用）。
+- 未找到时，报告 `proven: false` 并给出警告（DummyDll 无原始方法体，方法体内的实例化无法由此扫描发现）。
 
-泛型方法实例不做这项自动扫描。类型与方法的 AOT 可用性都需要另行核对，
+泛型方法实例不做这项自动扫描。类型与方法的 AOT 可用性需结合目标运行时核对，
 参见 [Unity 的 AOT 限制](https://docs.unity3d.com/2023.2/Documentation/Manual/ScriptingRestrictions.html)。
 
 ## 元数据壳处理

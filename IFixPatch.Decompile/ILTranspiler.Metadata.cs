@@ -279,9 +279,8 @@ public sealed partial class ILTranspiler
     }
 
     /// <summary>
-    /// 按转译真正走的那条路径（<see cref="MethodOf"/>，含按参数类型选重载）统计外部方法解析率。
-    /// 概览里那份「返回类型解析率」是不依赖 --decompile 的预检，只按「名字 + 参数个数」探测，
-    /// 同名同参数个数的重载一律记成歧义——那是探针的口径，不代表转译没解析出来。
+    /// 按转译实际路径（<see cref="MethodOf"/>，含按参数类型匹配重载）统计外部方法解析率。
+    /// 概览阶段的返回类型探测仅按「名字 + 参数个数」匹配，会将同名同元数重载记为歧义；转译阶段按完整参数类型精确解析。
     /// </summary>
     public (int Resolved, int Total, List<string> Failures) ProbeExternResolution()
     {

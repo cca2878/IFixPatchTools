@@ -996,7 +996,7 @@ public sealed partial class BodyGrafter
             // 字段类型里嵌着形参（T[]、List<T> …）时它既不会被解开、也没有上下文可解，
             // GetAssemblyQualifiedName 会在 ResolveGenericArgument(gp, null) 上抛 NRE。
             // 方法签名没有这个问题——writeMethod/addExternMethod 那边是传了 DeclaringType 的。
-            // 在 build 阶段带源码位置报错，避免上游在 generate 阶段抛出 NRE。
+            // 在移植阶段带源码位置报错，避免上游在 generate 阶段抛出 NRE。
             if (match.FieldType.ContainsGenericParameter && match.FieldType is not GenericParameter)
                 throw new NotSupportedException(locator.Decorate(
                     $"Field {field.FullName} has type {match.FieldType.FullName}, which nests a type " +

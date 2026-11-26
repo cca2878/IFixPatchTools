@@ -87,7 +87,7 @@ public sealed class PatchManifest
 }
 
 /// <summary>
-/// build 阶段的规模阈值。求值栈按固定上游的 10240 槽位共用栈计算；
+/// 编译移植阶段的规模阈值。求值栈按固定上游的 10240 槽位共用栈计算；
 /// helper 数与指令数使用经验警告阈值。
 /// </summary>
 public sealed class PatchLimits
@@ -293,7 +293,7 @@ public sealed class GenericInstanceReport
 {
     public string Instance { get; set; } = "";
 
-    /// <summary>true 表示找到元数据签名引用，不保证 AOT 代码或运行时调用可用。</summary>
+    /// <summary>true 表示在目标元数据签名中找到该泛型实例引用；运行时 AOT 可用性需另行确认。</summary>
     public bool Proven { get; set; }
 
     /// <summary>元数据引用出处；未找到时为 null。</summary>

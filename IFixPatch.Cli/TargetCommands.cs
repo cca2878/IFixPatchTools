@@ -23,7 +23,7 @@ internal static class TargetCommands
         var assemblyOpt = new Option<string?>("--assembly", "Target injected assembly name when DummyDll contains multiple");
         var knownPatchOpt = new Option<string?>("--known-patch", "Optional official patch.bytes for magic/identity verification");
 
-        var cmd = new Command("prepare", "Prepare clean shell, compile reference, catalogs, injection layout, and adapter core source")
+        var cmd = new Command("prepare", "Prepare clean shell, compile reference, IFixTarget.props, catalogs, injection layout, and adapter core source")
         {
             targetArg, outputOpt, assemblyOpt, knownPatchOpt,
         };

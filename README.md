@@ -4,7 +4,7 @@
 
 ## 项目结构
 
-核心逻辑按领域拆为 3 个纯库，命令行统一由单一工具 `IFixPatch.Cli`（`ifixpatch`）封装：
+核心逻辑按领域拆为 5 个纯库，命令行统一由单一工具 `IFixPatch.Cli`（`ifixpatch`）封装：
 
 | 项目 | 类型 | 用途 |
 | --- | --- | --- |
@@ -70,7 +70,8 @@ dotnet run -c Release --project IFixPatch.Cli -- source pack DummyDll MyPatch.cs
 - [IFixPatch.Core](IFixPatch.Core/README.md)：二进制模型、IR/IL 格式与离线审计库。
 - [IFixPatch.Decompile](IFixPatch.Decompile/README.md)：VM→CIL 转译与反编译库。
 - [IFixPatch.Build](IFixPatch.Build/README.md)：C# 源码构建库、能力矩阵与实践说明。
-- [贡献说明](CONTRIBUTING.md)：验证要求与提交规范。
+- [IFixPatch.VmHarness](IFixPatch.VmHarness/README.md)：基于上游 `VirtualMachine.cs` 的通用离线 VM 执行与探针库。
+- [贡献说明](CONTRIBUTING.md)：验证要求、文档注释规范与提交规范。
 
 ## 许可证
 
