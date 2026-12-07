@@ -34,7 +34,7 @@ public sealed class DummyDllSource : IMetadataSource, IDisposable
         _directories = directories.Select(Path.GetFullPath).Distinct(StringComparer.Ordinal).ToList();
         if (_directories.Count == 0) throw new ArgumentException("At least one metadata directory is required.");
         _dir = _directories[0];
-        _resolver = new MetadataResolver();
+        _resolver = new MetadataResolver(this);
         foreach (var directory in _directories) _resolver.AddSearchDirectory(directory);
         try
         {
@@ -49,8 +49,23 @@ public sealed class DummyDllSource : IMetadataSource, IDisposable
         catch { _resolver.Dispose(); throw; }
     }
 
-    private sealed class MetadataResolver : DefaultAssemblyResolver
+    /// <summary>
+    /// 元数据集合的绑定器：程序集引用与 AQN 查询一样按短名绑定到同一个已加载的定义。
+    /// DummyDll 每个短名只有一个文件，签名里的 AssemblyRef 版本可能与文件身份不同
+    /// （如 mscorlib 4.0.0.0 的签名引用 mscorlib 2.0.0.0）；按全名缓存会把同一文件再加载一份，
+    /// 使同一个类型出现两个定义。集合内没有该程序集时才交给默认解析。
+    /// </summary>
+    private sealed class MetadataResolver(DummyDllSource owner) : DefaultAssemblyResolver
     {
+        public override AssemblyDefinition Resolve(AssemblyNameReference name)
+        {
+            var bound = owner.Bind(name.Name, out var inSet);
+            if (bound is not null) return bound;
+            // 集合内的同名文件不可用时不再按目录搜索，否则会绑定到身份不符的文件。
+            if (inSet) throw new AssemblyResolutionException(name);
+            return base.Resolve(name);
+        }
+
         public AssemblyDefinition LoadFile(string path)
         {
             var assembly = AssemblyDefinition.ReadAssembly(path,
@@ -65,6 +80,19 @@ public sealed class DummyDllSource : IMetadataSource, IDisposable
         int loaded = _byAssemblyName.Values.Count(a => a != null);
         int available = _directories.Where(Directory.Exists).Sum(directory => Directory.GetFiles(directory, "*.dll").Length);
         return $"DummyDll ({available} 个程序集可用，已按需加载 {loaded})";
+    }
+
+    /// <summary>
+    /// 程序集引用的绑定。<paramref name="inSet"/> 表示集合内有该短名的程序集（已加载或目录中有同名文件）；
+    /// 此时返回 null 说明文件无法读取或身份不符，调用方不得再绑定到别处。
+    /// </summary>
+    private AssemblyDefinition? Bind(string assemblyShortName, out bool inSet)
+    {
+        var loaded = _byAssemblyName.TryGetValue(assemblyShortName, out var cached);
+        inSet = cached is not null
+            || _directories.Any(directory => File.Exists(Path.Combine(directory, assemblyShortName + ".dll")));
+        if (!inSet) return null;
+        return loaded ? cached : Load(assemblyShortName);
     }
 
     private AssemblyDefinition? Load(string assemblyShortName)

@@ -174,6 +174,35 @@ public sealed class MetadataResolutionTests
         Assert.Equal("Example.Value", resolver.Resolve("Example.Value")?.FullName);
     }
 
+    [Fact]
+    public void AssemblyReferencesBindByShortNameToTheLoadedDefinition()
+    {
+        using var directory = new TemporaryDirectory();
+        WriteMetadata(directory);
+        using var source = new DummyDllSource(directory.Path);
+        var loaded = source.FindType("Example.Value, Synthetic")!.Module.Assembly;
+
+        // Il2Cpp DummyDll signatures may name the deployed assembly with another version.
+        var bound = source.Resolver.Resolve(new AssemblyNameReference("Synthetic", new Version(2, 0, 0, 0)));
+
+        Assert.Same(loaded, bound);
+        Assert.Same(loaded, source.Resolver.Resolve(new AssemblyNameReference("Synthetic", new Version(1, 0))));
+        Assert.Throws<AssemblyResolutionException>(() => source.Resolver.Resolve(new AssemblyNameReference("Missing", new Version(1, 0))));
+        Assert.Empty(source.Warnings);
+    }
+
+    [Fact]
+    public void AssemblyReferencesToAMisnamedFileDoNotBindToIt()
+    {
+        using var directory = new TemporaryDirectory();
+        WriteMetadata(directory);
+        File.Move(directory.File("Synthetic.dll"), directory.File("Wrong.dll"));
+        using var source = new DummyDllSource(directory.Path);
+
+        Assert.Throws<AssemblyResolutionException>(() => source.Resolver.Resolve(new AssemblyNameReference("Wrong", new Version(1, 0))));
+        Assert.Contains(source.Warnings, warning => warning.Contains("Wrong"));
+    }
+
     private static DummyDllSource PreloadTypeWithUnrelatedAssemblies(TemporaryDirectory directory)
     {
         WriteMetadata(directory);
