@@ -586,25 +586,108 @@ public sealed class TranspilerContractTests
         Assert.Equal(expected, owner.GetMethod("ReadA__m0")!.Invoke(null, null));
     }
 
-    [Fact]
-    public void ClosedClassGenericOverloadsThatCollapseToTheSameSignatureAreDiagnosedAsAmbiguous()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClosedClassGenericOverloadsThatCollapseToTheSameSignatureBindTheFirstDeclaredMethod(bool closedFirst)
     {
+        // The IFix loader walks GetMethods in declaration order and binds the first match.
         using var fixture = new DecompilerFixture();
         var library = WriteLibrary(fixture, module =>
         {
             var owner = new TypeDefinition("Example", "Open`1", TypeAttributes.Public, module.TypeSystem.Object); module.Types.Add(owner);
             var argument = new GenericParameter("T", owner); owner.GenericParameters.Add(argument);
-            foreach (var parameter in new TypeReference[] { argument, module.TypeSystem.Int32 })
+            var declarations = new (TypeReference Parameter, int Result)[] { (argument, 1), (module.TypeSystem.Int32, 2) };
+            foreach (var (parameter, result) in closedFirst ? declarations.Reverse() : declarations)
             {
                 var method = new MethodDefinition("Read", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Int32);
                 method.Parameters.Add(new ParameterDefinition(parameter)); owner.Methods.Add(method);
-                method.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_1)); method.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                method.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4, result)); method.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
             }
-        });
+        }, load: true);
         var patch = fixture.Patch(); patch.ExternTypes.Add($"Example.Open`1[[System.Int32, mscorlib]], {library}");
         patch.ExternMethods.Add(new() { DeclaringTypeId = 5, Name = "Read", Params = [new() { TypeId = 1 }] });
         fixture.Method(patch, fixture.Op("StackSpace", 1), fixture.Op("Ldc_I4", 42), fixture.Op("CallExtern", 1 << 16), fixture.Op("Ret", 1)); fixture.Fix(patch, 0, "ReadA");
-        Assert.Contains(Report(fixture, patch).Problems, problem => problem.Contains("外部方法签名存在歧义"));
+
+        var (report, owner, _) = fixture.Decompile(patch);
+
+        Assert.Empty(report.Problems);
+        Assert.Equal(closedFirst ? 2 : 1, owner.GetMethod("ReadA__m0")!.Invoke(null, null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OverloadsThatDifferOnlyByReturnTypeBindTheFirstDeclaredMethod(bool textFirst)
+    {
+        // IFix method keys omit the return type (for example ObscuredInt's op_Implicit conversions).
+        using var fixture = new DecompilerFixture();
+        var library = WriteLibrary(fixture, module =>
+        {
+            var owner = new TypeDefinition("Example", "Convert", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed, module.TypeSystem.Object); module.Types.Add(owner);
+            var results = new[] { module.TypeSystem.Int32, module.TypeSystem.String };
+            foreach (var result in textFirst ? results.Reverse() : results)
+            {
+                var method = new MethodDefinition("op_Implicit", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName, result);
+                method.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32)); owner.Methods.Add(method);
+                method.Body.Instructions.Add(Instruction.Create(OpCodes.Ldnull)); method.Body.Instructions.Add(Instruction.Create(OpCodes.Throw));
+            }
+        });
+        var patch = fixture.Patch(); patch.ExternTypes.Add($"Example.Convert, {library}");
+        patch.ExternMethods.Add(new() { DeclaringTypeId = 5, Name = "op_Implicit", Params = [new() { TypeId = 1 }] });
+        fixture.Method(patch, fixture.Op("StackSpace", 1), fixture.Op("Ldc_I4", 42), fixture.Op("CallExtern", 1 << 16), fixture.Op("Pop"),
+            fixture.Op("Ldc_I4", 0), fixture.Op("Ret", 1));
+        fixture.Fix(patch, 0, "ReadA");
+
+        var report = Report(fixture, patch);
+
+        Assert.Empty(report.Problems);
+        using var image = AssemblyDefinition.ReadAssembly(new MemoryStream(report.AssemblyImage));
+        var call = image.MainModule.Types.SelectMany(type => type.Methods).Where(method => method.HasBody)
+            .SelectMany(method => method.Body.Instructions).Select(instruction => instruction.Operand).OfType<MethodReference>()
+            .Single(method => method.Name == "op_Implicit");
+        Assert.Equal(textFirst ? "System.String" : "System.Int32", call.ReturnType.FullName);
+    }
+
+    [Theory]
+    [InlineData("!!0", 11)]
+    [InlineData("System.Collections.Generic.List`1[!!0]", 33)]
+    [InlineData("!!1", 0)]
+    public void PositionalMethodGenericParameterTokensSelectTheDeclaredParameter(string serialized, int expected)
+    {
+        using var fixture = new DecompilerFixture();
+        var library = WriteLibrary(fixture, module =>
+        {
+            var owner = new TypeDefinition("Example", "Api", TypeAttributes.Public, module.TypeSystem.Object); module.Types.Add(owner);
+            foreach (var (list, result) in new[] { (false, 11), (true, 33) })
+            {
+                var method = new MethodDefinition("Read", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Int32); owner.Methods.Add(method);
+                var argument = new GenericParameter("TSource", method); method.GenericParameters.Add(argument);
+                method.Parameters.Add(new ParameterDefinition(list ? ListType(module, argument) : argument));
+                var il = method.Body.GetILProcessor(); il.Emit(OpCodes.Ldc_I4, result); il.Emit(OpCodes.Ret);
+            }
+        }, load: true);
+        var patch = fixture.Patch(); patch.ExternTypes.Add($"Example.Api, {library}");
+        patch.ExternMethods.Add(new()
+        {
+            DeclaringTypeId = 5,
+            Name = "Read",
+            IsGenericInstance = true,
+            GenericArgTypeIds = [1],
+            Params = [new() { IsGeneric = true, GenericName = serialized }]
+        });
+        fixture.Method(patch, fixture.Op("StackSpace", 1), fixture.Op(serialized.StartsWith("!!", StringComparison.Ordinal) ? "Ldc_I4" : "Ldnull", 7),
+            fixture.Op("CallExtern", 1 << 16), fixture.Op("Ret", 1));
+        fixture.Fix(patch, 0, "ReadA");
+
+        if (expected == 0)
+        {
+            Assert.Contains(Report(fixture, patch).Problems, problem => problem.Contains("解析不到 extern#0"));
+            return;
+        }
+        var (report, owner, _) = fixture.Decompile(patch);
+        Assert.Empty(report.Problems);
+        Assert.Equal(expected, owner.GetMethod("ReadA__m0")!.Invoke(null, null));
     }
 
     [Fact]
@@ -735,6 +818,106 @@ public sealed class TranspilerContractTests
     {
         var list = new GenericInstanceType(new TypeReference("System.Collections.Generic", "List`1", module, module.TypeSystem.CoreLibrary));
         list.GenericArguments.Add(element); return list;
+    }
+
+    [Fact]
+    public void ExternalOverloadsMatchParametersReferencedThroughAnotherCorlibVersion()
+    {
+        using var fixture = new DecompilerFixture();
+        // Il2Cpp DummyDll shape: primitive signature elements bind through a corlib reference of
+        // version 2.0.0.0, while the deployed mscorlib is 4.0.0.0.
+        var library = WriteLibrary(fixture, module =>
+        {
+            ((AssemblyNameReference)module.TypeSystem.CoreLibrary).Version = new Version(2, 0, 0, 0);
+            var bits = new TypeDefinition("Example", "Bits", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed, module.TypeSystem.Object);
+            module.Types.Add(bits);
+            foreach (var (parameter, result) in new[] { (module.TypeSystem.String, 0), (module.TypeSystem.Int32, 1) })
+            {
+                var read = new MethodDefinition("Read", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Int32);
+                read.Parameters.Add(new ParameterDefinition(parameter)); bits.Methods.Add(read);
+                var il = read.Body.GetILProcessor();
+                if (result == 0) il.Emit(OpCodes.Ldc_I4_0); else il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ret);
+            }
+        }, load: true);
+        var patch = fixture.Patch();
+        patch.ExternTypes.Add($"Example.Bits, {library}");
+        patch.ExternMethods.Add(new ExternMethodSig { DeclaringTypeId = 5, Name = "Read", Params = [new() { TypeId = 1 }] });
+        fixture.Method(patch, fixture.Op("StackSpace", 1), fixture.Op("Ldarg"), fixture.Op("CallExtern", 1 << 16), fixture.Op("Ret", 1));
+        fixture.Fix(patch, 0, "Value", 1);
+
+        var (report, owner, _) = fixture.Decompile(patch);
+
+        Assert.Empty(report.Problems);
+        Assert.Equal(42, owner.GetMethod("Value__m0")!.Invoke(null, [42]));
+    }
+
+    [Fact]
+    public void EnumsReferencedAsClassesInExternalSignaturesKeepTheirValueTypeKind()
+    {
+        using var fixture = new DecompilerFixture();
+        // DummyDll signatures may encode an enum from another assembly as CLASS instead of VALUETYPE.
+        var enums = WriteLibrary(fixture, module =>
+        {
+            var level = new TypeDefinition("Example", "Level", TypeAttributes.Public | TypeAttributes.Sealed,
+                new TypeReference("System", "Enum", module, module.TypeSystem.CoreLibrary));
+            level.Fields.Add(new FieldDefinition("value__", FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName, module.TypeSystem.Int32));
+            module.Types.Add(level);
+        });
+        var api = WriteLibrary(fixture, module =>
+        {
+            var scope = new AssemblyNameReference(enums, new Version(1, 0)); module.AssemblyReferences.Add(scope);
+            var owner = new TypeDefinition("Example", "Api", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed, module.TypeSystem.Object);
+            module.Types.Add(owner);
+            var read = new MethodDefinition("Read", MethodAttributes.Public | MethodAttributes.Static,
+                new TypeReference("Example", "Level", module, scope, valueType: false));
+            owner.Methods.Add(read); read.Body.GetILProcessor().Emit(OpCodes.Ldc_I4_0); read.Body.GetILProcessor().Emit(OpCodes.Ret);
+        });
+        var patch = fixture.Patch(); patch.ExternTypes.Add($"Example.Api, {api}");
+        patch.ExternMethods.Add(new() { DeclaringTypeId = 5, Name = "Read" });
+        fixture.Method(patch, fixture.Op("StackSpace", (1 << 16) | 1), fixture.Op("Ldc_I4", 0), fixture.Op("Stloc"),
+            fixture.Op("CallExtern"), fixture.Op("Stloc"), fixture.Op("Ldloc"), fixture.Op("Ret", 1));
+        fixture.Fix(patch, 0, "ReadA");
+
+        var report = Report(fixture, patch);
+
+        Assert.Empty(report.Problems);
+        using var image = AssemblyDefinition.ReadAssembly(new MemoryStream(report.AssemblyImage));
+        var call = image.MainModule.Types.SelectMany(type => type.Methods).Where(method => method.HasBody)
+            .SelectMany(method => method.Body.Instructions).Select(instruction => instruction.Operand).OfType<MethodReference>()
+            .Single(method => method.Name == "Read");
+        Assert.True(call.ReturnType.IsValueType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExternalOverloadsDoNotBindSameNamedTypesFromAnotherAssembly(bool declaredAssembly)
+    {
+        using var fixture = new DecompilerFixture();
+        static void Token(ModuleDefinition module)
+            => module.Types.Add(new TypeDefinition("Example", "Token", TypeAttributes.Public, module.TypeSystem.Object));
+        var other = WriteLibrary(fixture, Token);
+        var declaring = WriteLibrary(fixture, Token);
+        var api = WriteLibrary(fixture, module =>
+        {
+            var scope = new AssemblyNameReference(declaring, new Version(1, 0));
+            module.AssemblyReferences.Add(scope);
+            var owner = new TypeDefinition("Example", "Api", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed, module.TypeSystem.Object);
+            module.Types.Add(owner);
+            var take = new MethodDefinition("Take", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Int32);
+            take.Parameters.Add(new ParameterDefinition(new TypeReference("Example", "Token", module, scope))); owner.Methods.Add(take);
+            take.Body.GetILProcessor().Emit(OpCodes.Ldc_I4_0); take.Body.GetILProcessor().Emit(OpCodes.Ret);
+        });
+        var patch = fixture.Patch();
+        patch.ExternTypes.AddRange([$"Example.Api, {api}", $"Example.Token, {(declaredAssembly ? declaring : other)}"]);
+        patch.ExternMethods.Add(new ExternMethodSig { DeclaringTypeId = 5, Name = "Take", Params = [new() { TypeId = 6 }] });
+        fixture.Method(patch, fixture.Op("StackSpace", 1), fixture.Op("Ldnull"), fixture.Op("CallExtern", 1 << 16), fixture.Op("Ret", 1));
+        fixture.Fix(patch, 0, "Value", 1);
+
+        var unresolved = Report(fixture, patch).Problems.Any(problem => problem.Contains("解析不到 extern#0"));
+
+        Assert.Equal(!declaredAssembly, unresolved);
     }
 
     private static DecompileReport Report(DecompilerFixture fixture, PatchFile patch)

@@ -49,22 +49,22 @@ public sealed partial class ILTranspiler
             return null;
         }
         var arity = sig.IsGenericInstance ? sig.GenericArgTypeIds.Count : 0;
-        var candidates = _src.FindType(aqn)?.Methods.Where(method => method.Name == sig.Name &&
-            method.Parameters.Count == sig.Params.Count && method.GenericParameters.Count == arity).Where(method =>
+        // 与 IFix 加载器（FileVirtualMachineBuilder.readMethod）一致：按 GetMethods 顺序取第一个匹配。
+        // IL2CPP 的 GetMethods 按元数据定义顺序返回，Cecil 的 Methods 保留同一顺序；
+        // 只差返回类型的重载（如多个 op_Implicit）在运行时同样绑定到先声明者。
+        var md = _src.FindType(aqn)?.Methods.FirstOrDefault(method => method.Name == sig.Name &&
+            method.Parameters.Count == sig.Params.Count && method.GenericParameters.Count == arity &&
             method.Parameters.Select((parameter, index) => sig.Params[index].IsGeneric
-                ? GenericSignatureName(parameter.ParameterType, declRef as GenericInstanceType) == sig.Params[index].GenericName
-                : Render(parameter.ParameterType) == expected[index]).All(matches => matches)).ToArray();
-        if (candidates == null || candidates.Length == 0) return null;
-        if (candidates.Length > 1)
-        {
-            _analysisProblems.Add("外部方法签名存在歧义: " + aqn + "::" + sig.Name);
-            return null;
-        }
-        var md = candidates[0];
+                ? ExpandMethodGenericTokens(sig.Params[index].GenericName, method) is { } name &&
+                    GenericSignatureName(parameter.ParameterType, declRef as GenericInstanceType) == name
+                : Render(parameter.ParameterType) == expected[index]).All(matches => matches));
+        if (md == null) return null;
 
         try
         {
             MethodReference imported = _module.ImportReference(md);
+            CorrectValueTypeFlags(imported.ReturnType);
+            foreach (var parameter in imported.Parameters) CorrectValueTypeFlags(parameter.ParameterType);
             // 声明类型是构造泛型（如 Dictionary<string,int>）时，必须把方法引用重建到
             // GenericInstanceType 上；否则引用挂在开放定义上，反编译会漏出 TKey/!0。
             if (Import(aqn) is GenericInstanceType git)
@@ -91,9 +91,46 @@ public sealed partial class ILTranspiler
             ArrayType array => TypeSignatureKey(array.ElementType) + "[" + new string(',', array.Rank - 1) + "]",
             ByReferenceType reference => TypeSignatureKey(reference.ElementType) + "&",
             PointerType pointer => TypeSignatureKey(pointer.ElementType) + "*",
-            _ => type.FullName + "@" + (type.Scope is ModuleDefinition module
-                ? module.Assembly.Name.FullName : type.Scope.ToString())
+            _ => DefinitionKey(type)
         };
+
+    // CLR 的类型身份在程序集绑定之后才确定：签名里的 AssemblyRef 版本可以与绑定到的文件不同
+    // （Il2Cpp DummyDll 的 mscorlib 自身是 4.0.0.0，其签名中的基元类型却引用 mscorlib 2.0.0.0）。
+    // 因此比较绑定后的定义；无法绑定的引用保留字面身份，证明不了相同即视为不同。
+    private static string DefinitionKey(TypeReference type)
+    {
+        TypeDefinition? definition = null;
+        if (type is not GenericParameter and not TypeSpecification)
+        {
+            try { definition = type.Resolve(); }
+            catch (AssemblyResolutionException) { }
+        }
+        return definition is not null
+            ? definition.FullName + "@" + definition.Module.Assembly.Name.FullName
+            : type.FullName + "@" + (type.Scope is ModuleDefinition module
+                ? module.Assembly.Name.FullName : type.Scope.ToString());
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"!!(\d+)")]
+    private static partial System.Text.RegularExpressions.Regex MethodGenericParameterToken();
+
+    // 补丁中的方法泛型参数可写作名字或位置令牌 !!N；加载器先把 !!N 换成候选方法第 N 个泛型参数的名字再比较。
+    // 位置超出候选方法的泛型参数个数时该候选不匹配。
+    private static string? ExpandMethodGenericTokens(string? serialized, MethodDefinition method)
+    {
+        if (serialized is null) return null;
+        var outOfRange = false;
+        var expanded = MethodGenericParameterToken().Replace(serialized, match =>
+        {
+            if (int.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var position) &&
+                position < method.GenericParameters.Count)
+                return method.GenericParameters[position].Name;
+            outOfRange = true;
+            return match.Value;
+        });
+        return outOfRange ? null : expanded;
+    }
 
     // IFix stores method type parameters by name and composite shapes without assembly names.
     // Keep those shapes during overload matching; a generic parameter is not a wildcard.
@@ -139,6 +176,7 @@ public sealed partial class ILTranspiler
         try
         {
             var imported = _module.ImportReference(fd);
+            CorrectValueTypeFlags(imported.FieldType);
             if (Import(aqn) is GenericInstanceType git)
                 imported = new FieldReference(imported.Name, imported.FieldType, git);
             return imported;
@@ -168,9 +206,36 @@ public sealed partial class ILTranspiler
                 _analysisProblems.Add("类型推断缺少泛型实参: " + t.FullName);
                 return null;
             }
-            return _module.ImportReference(t);
+            return CorrectValueTypeFlags(_module.ImportReference(t));
         }
         catch { _analysisProblems.Add("无法导入推断类型: " + t.FullName); return null; }
+    }
+
+    /// <summary>
+    /// 按绑定后的定义改正导入引用的值类型标记。DummyDll 的签名可能把枚举或结构体编码为 CLASS，
+    /// Cecil 导入时照抄该标记，求值栈推断与发射的签名都会把它当作引用类型。
+    /// 只改导入到合成模块的引用（导入时新建、归本模块所有），不改动元数据源中的对象。
+    /// </summary>
+    private TypeReference CorrectValueTypeFlags(TypeReference type)
+    {
+        switch (type)
+        {
+            case GenericInstanceType generic:
+                CorrectValueTypeFlags(generic.ElementType);
+                foreach (var argument in generic.GenericArguments) CorrectValueTypeFlags(argument);
+                break;
+            case TypeSpecification specification:
+                CorrectValueTypeFlags(specification.ElementType);
+                break;
+            case GenericParameter or TypeDefinition:
+                break;
+            default:
+                if (type.IsValueType || type.Module != _module) break;
+                try { if (type.Resolve() is { IsValueType: true }) type.IsValueType = true; }
+                catch (AssemblyResolutionException) { }
+                break;
+        }
+        return type;
     }
 
     // ---------- 泛型具体化 ----------

@@ -8,6 +8,12 @@
 接口匿名类的 slot 表长度由接口声明方法数决定，需要 `DummyDll` 或 `dump.cs` 元数据。
 `DummyDllSource` 保留程序集和类型身份，并为 Cecil IL 构建提供方法定义；
 `DumpCsIndex` 适合解析和反汇编，但短名可能有歧义。
+`DummyDllSource` 的解析器把程序集引用按短名绑定到集合内已加载的定义，与 AQN 查询一致；
+Il2Cpp DummyDll 的签名可以通过不同版本的 AssemblyRef 引用同一程序集（如 mscorlib 4.0.0.0 引用 2.0.0.0）。
+外部方法按参数类型选重载时比较绑定后的定义及其程序集身份，无法绑定的引用按字面身份比较。
+重载选择与 IFix 加载器（`FileVirtualMachineBuilder.readMethod`）一致：方法泛型参数的 `!!N` 位置令牌先换成候选方法的泛型参数名，
+多个候选匹配时按声明顺序取第一个；只差返回类型的重载（如 `op_Implicit`）同样绑定到先声明者。
+DummyDll 签名可能把枚举或结构体编码为 CLASS；导入到合成模块的方法、字段和推断类型按绑定后的定义改正值类型标记。
 
 ## IL 转译与签名推断
 
